@@ -1,8 +1,5 @@
 package com.lume.launcher.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,18 +19,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.lume.launcher.LumeViewModel
 import com.lume.launcher.Screen
 import com.lume.launcher.UpdateState
+import com.lume.launcher.data.Apps
 import com.lume.launcher.data.Usage
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
@@ -58,9 +57,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ptBR = Locale("pt", "BR")
-private const val PAGES = 2
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
@@ -70,15 +67,8 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             delay(60_000 - System.currentTimeMillis() % 60_000)
         }
     }
-    val pager = rememberPagerState(pageCount = { PAGES })
-    // Carrossel automático: passa sozinho a cada 5s, pausa enquanto o usuário arrasta.
-    LaunchedEffect(pager.currentPage, pager.isScrollInProgress) {
-        if (!pager.isScrollInProgress) {
-            delay(5_000)
-            pager.animateScrollToPage((pager.currentPage + 1) % PAGES)
-        }
-    }
     var drag by remember { mutableStateOf(0f) }
+    var usageDialog by remember { mutableStateOf(false) }
     val onWall = rememberOnWallpaper()
 
     Box(
@@ -93,7 +83,7 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             }
             .systemBarsPadding()
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { vm.screen = Screen.Settings }) {
@@ -102,29 +92,26 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             }
             UpdateBanner(vm)
 
-            Spacer(Modifier.weight(0.8f))
+            Spacer(Modifier.weight(0.35f))
 
-            HorizontalPager(
-                state = pager,
-                pageSpacing = 16.dp,
-                modifier = Modifier.fillMaxWidth().height(310.dp)
-            ) { page ->
-                when (page) {
-                    0 -> GreetingCard(now, vm.firstName)
-                    else -> UsageCard(vm)
-                }
-            }
+            // Relógio grande, como na tela de bloqueio do iPhone.
+            Text(
+                now.format(DateTimeFormatter.ofPattern("HH:mm")),
+                color = onWall, fontSize = 80.sp, fontWeight = FontWeight.Light,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Text(
+                now.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ptBR)),
+                color = onWall.copy(alpha = 0.85f), fontSize = 16.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
 
-            Row(
-                Modifier.fillMaxWidth().padding(top = 14.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                repeat(PAGES) { i ->
-                    val selected = pager.currentPage == i
-                    val w by animateDpAsState(if (selected) 18.dp else 6.dp, label = "dot")
-                    val c by animateColorAsState(if (selected) onWall else onWall.copy(alpha = 0.35f), label = "dotc")
-                    Box(Modifier.padding(horizontal = 3.dp).height(6.dp).width(w).clip(CircleShape).background(c))
-                }
+            Spacer(Modifier.height(36.dp))
+
+            // Dois widgets quadrados lado a lado.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                GreetingWidget(now, vm.firstName, Modifier.weight(1f))
+                UsageWidget(vm, Modifier.weight(1f)) { usageDialog = true }
             }
 
             Spacer(Modifier.weight(1f))
@@ -151,133 +138,130 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             }
         }
     }
+
+    if (usageDialog) UsageDialog(vm) { usageDialog = false }
 }
 
 @Composable
-private fun Glass(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(30.dp)
+private fun Widget(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
     Column(
-        modifier.clip(shape).background(C.glass).border(0.5.dp, C.glassBorder, shape).padding(22.dp),
+        modifier.aspectRatio(1f).clip(shape).background(C.glass).border(0.5.dp, C.glassBorder, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(16.dp),
         content = content
     )
 }
 
 @Composable
-private fun GreetingCard(now: LocalDateTime, name: String?) {
+private fun GreetingWidget(now: LocalDateTime, name: String?, modifier: Modifier) {
     val h = now.hour
-    val (greet, phrases) = when (h) {
-        in 5..11 -> "Bom dia" to listOf(
-            "Um dia leve começa com uma coisa de cada vez.",
-            "Respire fundo: hoje é um ótimo dia para começar.",
-            "Beba um copo d'água e vá com calma.",
-        )
-        in 12..17 -> "Boa tarde" to listOf(
-            "Metade do dia feita. Que tal uma pausa curta?",
-            "Foque no que importa e deixe o resto para depois.",
-            "Levante, alongue e volte com energia.",
-        )
-        else -> "Boa noite" to listOf(
-            "Hora de desacelerar. Menos tela, mais descanso.",
-            "Você fez o que deu hoje, e está tudo bem.",
-            "Que tal deixar o celular de lado e dormir bem?",
-        )
-    }
-    val phrase = phrases[now.dayOfYear % phrases.size]
+    val greet = when (h) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
     val night = h !in 5..17
-    Glass(Modifier.fillMaxSize()) {
+    Widget(modifier) {
+        Text(if (night) "🌙" else if (h < 12) "🌤️" else "☀️", fontSize = 28.sp)
         Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(12.dp).clip(CircleShape)
-                    .background(if (night) Color(0xFFB9C3FF) else Amber)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                now.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ptBR)).replaceFirstChar { it.uppercase() },
-                color = C.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            greet + (name?.let { ",\n$it" } ?: ""),
-            color = C.text, fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(14.dp))
-        Text(phrase, color = C.muted, fontSize = 15.sp, lineHeight = 21.sp)
-        Spacer(Modifier.weight(1f))
+        Text(greet, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
+        Text(name ?: "Tenha um ótimo dia", color = C.muted, fontSize = 14.sp, maxLines = 1)
     }
 }
 
 @Composable
-private fun UsageCard(vm: LumeViewModel) {
-    val ctx = LocalContext.current
-    Glass(Modifier.fillMaxSize()) {
-        Text("Tempo de uso", color = C.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+private fun UsageWidget(vm: LumeViewModel, modifier: Modifier, onClick: () -> Unit) {
+    Widget(modifier, onClick = onClick) {
+        Text("Hoje", color = C.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val s = vm.usage
         if (!vm.hasUsageAccess) {
             Spacer(Modifier.weight(1f))
-            Text("Use o celular com mais consciência", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 25.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Permita o acesso ao uso para ver seu tempo de tela. Os dados ficam só no celular.",
-                color = C.muted, fontSize = 13.sp, lineHeight = 18.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = { Usage.openSettings(ctx) }) { Text("Permitir acesso") }
-            Text(
-                "Apareceu “Acesso negado”? Toque aqui: Informações do app → ⋮ → Permitir configurações restritas. Depois toque em Permitir acesso de novo.",
-                color = C.accentText, fontSize = 12.sp, lineHeight = 16.sp,
-                modifier = Modifier.padding(top = 8.dp).clickable { com.lume.launcher.data.Apps.openInfo(ctx, ctx.packageName) }
-            )
-            Spacer(Modifier.weight(1f))
-            return@Glass
+            Text("Tempo de tela", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+            Text("Toque para ativar", color = C.accentText, fontSize = 13.sp)
+            return@Widget
         }
-        val s = vm.usage
-        if (s == null) {
-            Spacer(Modifier.weight(1f))
-            Text("Calculando…", color = C.muted)
-            Spacer(Modifier.weight(1f))
-            return@Glass
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Text(Usage.format(s.today), color = C.text, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
-                if (s.yesterday > 0) {
-                    val diff = ((s.today - s.yesterday) * 100 / s.yesterday).toInt()
-                    Text(
-                        "hoje · " + if (diff <= 0) "${diff}% que ontem" else "+$diff% que ontem",
-                        color = if (diff <= 0) Success else Warn, fontSize = 12.sp
-                    )
-                } else Text("hoje", color = C.muted, fontSize = 12.sp)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(Usage.format(s.week), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("na semana", color = C.muted, fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        val max = (s.days.maxOrNull() ?: 0L).coerceAtLeast(1L)
-        Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-            s.days.forEachIndexed { i, d ->
+        Text(
+            if (s == null) "…" else Usage.format(s.today),
+            color = C.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.weight(1f))
+        val days = s?.days ?: List(7) { 0L }
+        val max = (days.maxOrNull() ?: 0L).coerceAtLeast(1L)
+        Row(
+            Modifier.fillMaxWidth().height(40.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            days.forEachIndexed { i, d ->
                 Box(
                     Modifier.weight(1f)
-                        .fillMaxHeight((d.toFloat() / max).coerceIn(0.05f, 1f))
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (i == s.days.lastIndex) Amber else C.text.copy(alpha = 0.16f))
+                        .fillMaxHeight((d.toFloat() / max).coerceIn(0.08f, 1f))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (i == days.lastIndex) Amber else C.text.copy(alpha = 0.22f))
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            s.dayLabels.forEach {
-                Text(it, color = C.muted, fontSize = 10.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+private fun UsageDialog(vm: LumeViewModel, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val s = vm.usage
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tempo de tela") },
+        text = {
+            Column {
+                if (!vm.hasUsageAccess) {
+                    Text("Permita o acesso ao uso para ver quanto tempo você passa no celular. Os dados ficam só no aparelho.")
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Apareceu “Acesso negado”? Toque aqui: Informações do app → ⋮ → Permitir configurações restritas. Depois toque em Permitir acesso de novo.",
+                        color = C.accentText, fontSize = 13.sp, lineHeight = 18.sp,
+                        modifier = Modifier.clickable { Apps.openInfo(ctx, ctx.packageName) }
+                    )
+                } else if (s == null) {
+                    Text("Calculando…")
+                } else {
+                    Row(Modifier.fillMaxWidth()) {
+                        Stat("Hoje", Usage.format(s.today), Modifier.weight(1f))
+                        Stat("Ontem", Usage.format(s.yesterday), Modifier.weight(1f))
+                        Stat("Semana", Usage.format(s.week), Modifier.weight(1f))
+                    }
+                    if (s.yesterday > 0) {
+                        val diff = ((s.today - s.yesterday) * 100 / s.yesterday).toInt()
+                        Text(
+                            if (diff <= 0) "${-diff}% a menos que ontem até agora. Continue assim!"
+                            else "$diff% a mais que ontem. Que tal uma pausa?",
+                            color = if (diff <= 0) Success else Warn, fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                    }
+                    if (s.top.isNotEmpty()) {
+                        Text("Mais usados hoje", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                        s.top.forEach { (label, ms) ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                Text(label, modifier = Modifier.weight(1f), maxLines = 1)
+                                Text(Usage.format(ms), color = C.muted)
+                            }
+                        }
+                    }
+                }
             }
+        },
+        confirmButton = {
+            if (!vm.hasUsageAccess) Button(onClick = { Usage.openSettings(ctx); onDismiss() }) { Text("Permitir acesso") }
+            else TextButton(onClick = onDismiss) { Text("Fechar") }
+        },
+        dismissButton = {
+            if (!vm.hasUsageAccess) TextButton(onClick = onDismiss) { Text("Agora não") }
         }
-        Spacer(Modifier.weight(1f))
-        s.top.take(2).forEach { (label, ms) ->
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Text(label, color = C.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                Text(Usage.format(ms), color = C.muted, fontSize = 13.sp)
-            }
-        }
+    )
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = C.muted, fontSize = 12.sp)
     }
 }
 
