@@ -69,6 +69,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var usage by mutableStateOf<UsageSummary?>(null)
         private set
 
+    /** Aumenta quando o botão Home é tocado: a tela inicial volta para a primeira página. */
+    var homeTick by mutableStateOf(0)
+
+    /** Aba de música (YouTube) ao lado da tela inicial. */
+    val music = com.lume.launcher.music.MusicState(app, viewModelScope) { toast = it }
+
     private val userKey get() = account ?: "local"
 
     val firstName: String?
@@ -85,6 +91,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     init {
         Gemini.androidPackage = app.packageName
         Gemini.androidCertSha1 = signingSha1(app)
+        com.lume.launcher.music.YouTube.androidPackage = app.packageName
+        com.lume.launcher.music.YouTube.androidCertSha1 = Gemini.androidCertSha1
         reloadUserData()
     }
 

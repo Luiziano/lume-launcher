@@ -49,8 +49,15 @@ class MainActivity : ComponentActivity() {
         vm.checkUpdate(manual = false)
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Saiu da Lume (outro app ou tela apagada): a música pausa, como manda o YouTube.
+        vm.music.pause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        vm.homeTick++
         // Botão Home pressionado com o launcher aberto: volta para a tela inicial.
         if (vm.screen != Screen.Login) vm.screen = Screen.Home
     }

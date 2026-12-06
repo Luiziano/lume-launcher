@@ -36,6 +36,7 @@ jobs:
       - name: Compilar APK
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           LUME_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           LUME_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           LUME_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}

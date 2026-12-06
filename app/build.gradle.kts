@@ -35,6 +35,9 @@ android {
         // geminiKey= em ~/.lume-launcher/keystore.properties (PC). Nunca fica no código.
         val geminiKey = (secret("GEMINI_API_KEY", "geminiKey") ?: "").trim()
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        // Chave da busca do YouTube (YouTube Data API v3): Secret YOUTUBE_API_KEY ou youtubeKey=.
+        val youtubeKey = (secret("YOUTUBE_API_KEY", "youtubeKey") ?: "").trim()
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeKey\"")
     }
 
     signingConfigs {
@@ -84,4 +87,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }
