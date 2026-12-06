@@ -1,7 +1,6 @@
 package com.lume.launcher.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -37,8 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lume.launcher.BuildConfig
@@ -48,9 +45,7 @@ import com.lume.launcher.Screen
 @Composable
 fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     val ctx = LocalContext.current
-    var key by remember { mutableStateOf(vm.geminiKey) }
     var model by remember { mutableStateOf(vm.geminiModel) }
-    var showKey by remember { mutableStateOf(false) }
     val isDefault = remember {
         ctx.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
@@ -78,25 +73,17 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 }
             }
 
-            Section("Inteligência artificial (Gemini)") {
-                OutlinedTextField(
-                    value = key, onValueChange = { key = it },
-                    label = { Text("Chave da API do Gemini") },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Ocultar" else "Ver") } },
-                    modifier = Modifier.fillMaxWidth()
+            Section("Inteligência artificial") {
+                Text(
+                    if (vm.aiReady) "✓ IA Gemini já incluída na Lume. Nada para configurar."
+                    else "A IA não está ativada nesta versão. Verifique se há atualização.",
+                    color = if (vm.aiReady) Color.White else Amber
                 )
                 OutlinedTextField(
                     value = model, onValueChange = { model = it },
-                    label = { Text("Modelo") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    label = { Text("Modelo (avançado)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                Row {
-                    Button(onClick = { vm.saveAiSettings(key, model) }) { Text("Salvar") }
-                    TextButton(onClick = { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }) {
-                        Text("Pegar chave grátis")
-                    }
-                }
+                TextButton(onClick = { vm.saveModel(model) }) { Text("Salvar modelo") }
             }
 
             Section("O que a Lume lembra sobre você") {

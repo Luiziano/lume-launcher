@@ -31,6 +31,10 @@ android {
         versionCode = versionCodeOf(appVersion)
         versionName = appVersion
         buildConfigField("String", "GITHUB_REPO", "\"Luiziano/lume-launcher\"")
+        // Chave do Gemini embutida no APK: vem do Secret GEMINI_API_KEY (GitHub) ou de
+        // geminiKey= em ~/.lume-launcher/keystore.properties (PC). Nunca fica no código.
+        val geminiKey = (secret("GEMINI_API_KEY", "geminiKey") ?: "").trim()
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
     }
 
     signingConfigs {

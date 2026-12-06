@@ -67,7 +67,13 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             ?.takeIf { it.isNotBlank() }
             ?.lowercase()?.replaceFirstChar { it.uppercase() }
 
+    /** A IA já vem pronta no APK; uma chave salva manualmente (versões antigas) só é usada se o APK não tiver. */
+    private val apiKey get() = BuildConfig.GEMINI_API_KEY.ifBlank { geminiKey }
+    val aiReady get() = apiKey.isNotBlank()
+
     init {
+        Gemini.androidPackage = app.packageName
+        Gemini.androidCertSha1 = signingSha1(app)
         reloadUserData()
     }
 
@@ -117,10 +123,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- IA ----------
-    fun saveAiSettings(key: String, model: String) {
-        prefs.geminiKey = key; prefs.geminiModel = model
-        geminiKey = prefs.geminiKey; geminiModel = prefs.geminiModel
-        toast = "Configurações da IA salvas"
+    fun saveModel(model: String) {
+        prefs.geminiModel = model
+        geminiModel = prefs.geminiModel
+        toast = "Modelo da IA salvo"
     }
 
     fun send(text: String) {
@@ -129,14 +135,14 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         val user = userKey
         viewModelScope.launch {
             messages.add(withContext(Dispatchers.IO) { db.addMessage(user, "user", t) })
-            if (geminiKey.isBlank()) {
-                messages.add(ChatMessage(-1, "model", "Para eu responder, adicione sua chave do Gemini em Configurações (é grátis).", System.currentTimeMillis()))
+            if (!aiReady) {
+                messages.add(ChatMessage(-1, "model", "A IA ainda não está ativada nesta versão. Atualize a Lume para a versão mais recente.", System.currentTimeMillis()))
                 return@launch
             }
             thinking = true
             try {
                 val history = messages.filter { it.id >= 0 }.takeLast(30)
-                val reply = Gemini.chat(geminiKey, geminiModel, systemPrompt(), history)
+                val reply = Gemini.chat(apiKey, geminiModel, systemPrompt(), history)
                 val facts = MEMORY_TAG.findAll(reply).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
                 val clean = reply.replace(MEMORY_TAG, "").trim().ifEmpty { if (facts.isNotEmpty()) "Anotado! 📝" else "…" }
                 withContext(Dispatchers.IO) { facts.forEach { db.addMemory(user, it) } }
@@ -226,6 +232,17 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private fun signingSha1(context: Context): String? = runCatching {
+        val pm = context.packageManager
+        val sig = if (android.os.Build.VERSION.SDK_INT >= 28)
+            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners?.firstOrNull()
+        else @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(sig!!.toByteArray())
+        digest.joinToString("") { "%02X".format(it) }
+    }.getOrNull()
 
     companion object {
         private val MEMORY_TAG = Regex("""\[\[\s*lembrar\s*:(.*?)]]""", RegexOption.IGNORE_CASE)

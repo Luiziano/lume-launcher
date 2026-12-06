@@ -81,9 +81,9 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             if (vm.messages.isEmpty()) item {
                 Column(Modifier.padding(top = 32.dp, start = 8.dp, end = 8.dp)) {
                     Text("Oi${vm.firstName?.let { ", $it" } ?: ""}! Como posso ajudar hoje?", fontSize = 22.sp, color = Color.White)
-                    if (vm.geminiKey.isBlank()) {
+                    if (!vm.aiReady) {
                         Spacer(Modifier.height(12.dp))
-                        Text("Primeiro, adicione sua chave grátis do Gemini em Configurações.", color = Amber)
+                        Text("A IA ainda não está ativada nesta versão. Verifique se há atualização.", color = Amber)
                         TextButton(onClick = { vm.screen = Screen.Settings }) { Text("Abrir configurações") }
                     }
                     Spacer(Modifier.height(20.dp))

@@ -13,6 +13,10 @@ object Gemini {
 
     class GeminiException(message: String) : Exception(message)
 
+    /** Identidade do app enviada junto com a chave, para a chave poder ser restrita só à Lume. */
+    var androidPackage: String? = null
+    var androidCertSha1: String? = null
+
     suspend fun chat(apiKey: String, model: String, system: String, history: List<ChatMessage>): String =
         withContext(Dispatchers.IO) {
             val contents = JSONArray()
@@ -36,6 +40,8 @@ object Gemini {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("x-goog-api-key", apiKey)
+                androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
+                androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
 
                 val code = conn.responseCode
