@@ -48,6 +48,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var thinking by mutableStateOf(false)
         private set
+    /** Texto da resposta chegando aos poucos (streaming). */
+    var streamingText by mutableStateOf<String?>(null)
+        private set
+    var thinkingSince by mutableStateOf(0L)
+        private set
     var geminiKey by mutableStateOf(prefs.geminiKey)
         private set
     var geminiModel by mutableStateOf(prefs.geminiModel)
@@ -140,9 +145,14 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             thinking = true
+            thinkingSince = System.currentTimeMillis()
+            streamingText = null
             try {
-                val history = messages.filter { it.id >= 0 }.takeLast(30)
-                val reply = Gemini.chat(apiKey, geminiModel, systemPrompt(), history)
+                val history = messages.filter { it.id >= 0 }.takeLast(16)
+                val reply = Gemini.chat(apiKey, geminiModel, systemPrompt(), history) { partial ->
+                    val visible = partial.substringBefore("[[").trim()
+                    viewModelScope.launch { if (thinking) streamingText = visible }
+                }
                 val facts = MEMORY_TAG.findAll(reply).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
                 val clean = reply.replace(MEMORY_TAG, "").trim().ifEmpty { if (facts.isNotEmpty()) "Anotado! 📝" else "…" }
                 withContext(Dispatchers.IO) { facts.forEach { db.addMemory(user, it) } }
@@ -152,6 +162,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 messages.add(ChatMessage(-1, "model", "⚠️ Não consegui responder: ${e.message}", System.currentTimeMillis()))
             } finally {
                 thinking = false
+                streamingText = null
             }
         }
     }
@@ -176,6 +187,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Essas linhas são escondidas do usuário e salvas no banco de dados.
         """.trimIndent()
     }
+
+    fun cancelAnswer() = Gemini.cancel()
 
     fun clearChat() {
         val user = userKey

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lume.launcher.LumeViewModel
 import com.lume.launcher.Screen
+import kotlinx.coroutines.delay
 
 private val suggestions = listOf(
     "Me ajude a organizar o meu dia",
@@ -59,7 +60,7 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val total = vm.messages.size + if (vm.thinking) 1 else 0
-    LaunchedEffect(total) { if (total > 0) listState.animateScrollToItem(total - 1) }
+    LaunchedEffect(total, vm.streamingText?.length?.div(80)) { if (total > 0) listState.animateScrollToItem(total - 1) }
 
     fun submit() { if (input.isNotBlank() && !vm.thinking) { vm.send(input); input = "" } }
 
@@ -98,7 +99,20 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
                 }
             }
             items(vm.messages, key = { "${it.id}-${it.createdAt}" }) { m -> Bubble(m.role == "user", m.text) }
-            if (vm.thinking) item { Bubble(false, "Pensando…", dim = true) }
+            if (vm.thinking) item {
+                val partial = vm.streamingText
+                if (!partial.isNullOrBlank()) Bubble(false, partial)
+                else {
+                    var secs by remember { mutableStateOf(0) }
+                    LaunchedEffect(vm.thinkingSince) {
+                        while (true) { secs = ((System.currentTimeMillis() - vm.thinkingSince) / 1000).toInt(); delay(500) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Bubble(false, if (secs < 2) "Pensando…" else "Pensando… ${secs}s", dim = true)
+                        TextButton(onClick = vm::cancelAnswer) { Text("Cancelar") }
+                    }
+                }
+            }
         }
 
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +145,7 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
 
 @Composable
 private fun Bubble(mine: Boolean, text: String, dim: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+    Row(if (dim) Modifier else Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         SelectionContainer {
             Text(
                 text,

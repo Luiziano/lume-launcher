@@ -18,9 +18,10 @@ class Prefs(context: Context) {
         get() = sp.getString("gemini_key", "") ?: ""
         set(v) = sp.edit().putString("gemini_key", v.trim()).apply()
 
+    // Chave nova ("model_v2") para que todos passem a usar o modelo rápido padrão.
     var geminiModel: String
-        get() = sp.getString("gemini_model", DEFAULT_MODEL) ?: DEFAULT_MODEL
-        set(v) = sp.edit().putString("gemini_model", v.trim().ifBlank { DEFAULT_MODEL }).apply()
+        get() = sp.getString("model_v2", DEFAULT_MODEL) ?: DEFAULT_MODEL
+        set(v) = sp.edit().putString("model_v2", v.trim().ifBlank { DEFAULT_MODEL }).apply()
 
     var favorites: List<String>
         get() = sp.getString("favorites", "")!!.split("|").filter { it.isNotBlank() }
@@ -31,6 +32,6 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putLong("last_update_check", v).apply()
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-flash-latest"
+        const val DEFAULT_MODEL = "gemini-flash-lite-latest"
     }
 }
