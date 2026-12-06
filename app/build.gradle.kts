@@ -1,0 +1,83 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Versão vem da tag do GitHub (ex.: v1.2.3 -> -PappVersion=1.2.3)
+val appVersion = (project.findProperty("appVersion") as String?) ?: "1.0.0"
+fun versionCodeOf(v: String): Int {
+    val p = v.split(".").map { s -> s.filter(Char::isDigit).toIntOrNull() ?: 0 } + listOf(0, 0, 0)
+    return p[0] * 10000 + p[1] * 100 + p[2]
+}
+
+// Chave de assinatura: variáveis de ambiente (GitHub Actions) ou ~/.lume-launcher/keystore.properties (PC)
+val ksProps = Properties().apply {
+    val f = File(System.getProperty("user.home"), ".lume-launcher/keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(env: String, key: String): String? = System.getenv(env) ?: ksProps.getProperty(key)
+
+android {
+    namespace = "com.lume.launcher"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.lume.launcher"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = versionCodeOf(appVersion)
+        versionName = appVersion
+        buildConfigField("String", "GITHUB_REPO", "\"Luiziano/lume-launcher\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            val path = secret("LUME_KEYSTORE_PATH", "storeFile")
+            if (path != null) {
+                storeFile = file(path)
+                storePassword = secret("LUME_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = secret("LUME_KEY_ALIAS", "keyAlias")
+                keyPassword = secret("LUME_KEY_PASSWORD", "keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    implementation(composeBom)
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+}
