@@ -41,11 +41,14 @@ import androidx.compose.ui.unit.sp
 import com.lume.launcher.BuildConfig
 import com.lume.launcher.LumeViewModel
 import com.lume.launcher.Screen
+import com.lume.launcher.agent.Wallpapers
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
 
 @Composable
 fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     val ctx = LocalContext.current
-    var model by remember { mutableStateOf(vm.geminiModel) }
     val isDefault = remember {
         ctx.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
@@ -65,12 +68,29 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Button(onClick = { open(Intent(Settings.ACTION_HOME_SETTINGS)) }) { Text("Definir como tela inicial") }
             }
 
-            Section("Conta") {
+            Section("Conta e nuvem") {
                 Text(vm.account ?: "Usando sem conta", color = C.text)
+                Text(
+                    when {
+                        vm.cloudOn -> "☁️ Nuvem ligada: a memória da Lume fica salva na sua conta e vai com você para outro celular."
+                        vm.cloudAvailable -> "Entre com Google para ligar a nuvem (o cérebro da Lume)."
+                        else -> "Memória salva só neste celular."
+                    },
+                    color = C.text.copy(alpha = 0.6f), fontSize = 13.sp
+                )
                 Row {
-                    OutlinedButton(onClick = onPickAccount) { Text(if (vm.account == null) "Entrar com Google" else "Trocar conta") }
+                    OutlinedButton(onClick = onPickAccount, enabled = !vm.signingIn) {
+                        Text(when { vm.signingIn -> "Entrando…"; vm.account == null || (vm.cloudAvailable && !vm.cloudOn) -> "Entrar com Google"; else -> "Trocar conta" })
+                    }
                     if (vm.account != null) TextButton(onClick = vm::logout) { Text("Sair") }
                 }
+            }
+
+            Section("Papel de parede") {
+                Text("Toque num tema. Você também pode pedir no chat: “coloca o papel de parede oceano na tela de bloqueio”.",
+                    color = C.text.copy(alpha = 0.6f), fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                WallpaperPicker(vm)
             }
 
             Section("Inteligência artificial") {
@@ -79,11 +99,6 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                     else "A IA não está ativada nesta versão. Verifique se há atualização.",
                     color = if (vm.aiReady) C.text else Amber
                 )
-                OutlinedTextField(
-                    value = model, onValueChange = { model = it },
-                    label = { Text("Modelo (avançado)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
-                TextButton(onClick = { vm.saveModel(model) }) { Text("Salvar modelo") }
             }
 
             Section("O que a Lume lembra sobre você") {
@@ -91,6 +106,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 vm.memories.forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("• ${m.text}", color = C.text, modifier = Modifier.weight(1f))
+                        if (m.kind != "geral") Text(m.kind, color = C.text.copy(alpha = 0.4f), fontSize = 12.sp)
                         IconButton(onClick = { vm.deleteMemory(m) }) { Icon(Icons.Default.Close, "Apagar", tint = C.text.copy(alpha = 0.5f)) }
                     }
                 }
@@ -103,6 +119,33 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun WallpaperPicker(vm: LumeViewModel) {
+    var chosen by remember { mutableStateOf<Wallpapers.Theme?>(null) }
+    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        items(Wallpapers.all.size) { i ->
+            val t = Wallpapers.all[i]
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(width = 64.dp, height = 112.dp).clip(RoundedCornerShape(14.dp))
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(t.top), Color(t.bottom), Color(t.glow).copy(alpha = 0.8f))))
+                        .then(if (chosen == t) Modifier.border(2.dp, Amber, RoundedCornerShape(14.dp)) else Modifier)
+                        .clickable { chosen = t }
+                )
+                Text(t.name, color = C.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+    chosen?.let { t ->
+        Spacer(Modifier.height(8.dp))
+        Row {
+            TextButton(onClick = { vm.applyWallpaper(t, home = true, lock = true); chosen = null }) { Text("As duas telas") }
+            TextButton(onClick = { vm.applyWallpaper(t, home = true, lock = false); chosen = null }) { Text("Início") }
+            TextButton(onClick = { vm.applyWallpaper(t, home = false, lock = true); chosen = null }) { Text("Bloqueio") }
         }
     }
 }

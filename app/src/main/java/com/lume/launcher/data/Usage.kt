@@ -22,6 +22,8 @@ data class UsageSummary(
     val days: List<Long>,
     val dayLabels: List<String>,
     val top: List<Pair<String, Long>>,
+    /** Apps mais usados nos últimos 7 dias (para a IA conhecer a rotina). */
+    val weekTop: List<Pair<String, Long>> = emptyList(),
 )
 
 /** Tempo de tela por app, calculado só no aparelho (nada sai do celular). */
@@ -72,6 +74,14 @@ object Usage {
                 runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()?.let { it to ms }
             }
             .take(3)
+        val weekTop = perDay.flatMap { it.second.entries }.groupBy({ it.key }, { it.value })
+            .mapValues { it.value.sum() }.entries
+            .filter { it.value >= 5 * 60_000 }
+            .sortedByDescending { it.value }
+            .take(8)
+            .mapNotNull { (pkg, ms) ->
+                runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()?.let { it to ms }
+            }
         return UsageSummary(
             today = days.last(),
             yesterday = days[5],
@@ -79,6 +89,7 @@ object Usage {
             days = days,
             dayLabels = perDay.map { (d, _) -> dayLetter(d.dayOfWeek) },
             top = top,
+            weekTop = weekTop,
         )
     }
 

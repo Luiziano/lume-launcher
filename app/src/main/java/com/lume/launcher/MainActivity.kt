@@ -55,8 +55,11 @@ class MainActivity : ComponentActivity() {
         if (vm.screen != Screen.Login) vm.screen = Screen.Home
     }
 
+    /** Entrar com Google (liga a nuvem). Sem Firebase no APK, usa a lista de contas do celular. */
+    private fun pickAccount() = vm.signInWithGoogle(this, ::pickLocalAccount)
+
     /** Mostra as contas Google já cadastradas no celular: um toque e pronto. */
-    private fun pickAccount() {
+    private fun pickLocalAccount() {
         val i = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
         runCatching { accountPicker.launch(i) }
             .onFailure { Toast.makeText(this, "Não foi possível abrir as contas do celular", Toast.LENGTH_LONG).show() }

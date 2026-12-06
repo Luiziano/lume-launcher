@@ -1,0 +1,156 @@
+package com.lume.launcher.agent
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.Settings
+import com.lume.launcher.data.AppEntry
+import org.json.JSONObject
+import java.text.Normalizer
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/**
+ * O "agente" da Lume: a IA pede uma ação escrevendo [[acao: {json}]] na resposta,
+ * e aqui ela vira algo de verdade no celular (alarme, timer, abrir app, papel de parede…).
+ */
+object Actions {
+
+    /** Lista que vai para a IA: o que ela pode fazer e com quais campos. */
+    val CATALOG = """
+        {"tipo":"alarme","hora":7,"minuto":30,"rotulo":"Academia","dias":["seg","qua"]}   (dias é opcional; sem dias = só uma vez)
+        {"tipo":"timer","segundos":600,"rotulo":"Miojo"}
+        {"tipo":"ver_alarmes"}
+        {"tipo":"abrir_app","nome":"WhatsApp"}
+        {"tipo":"lanterna","ligar":true}
+        {"tipo":"volume","nivel":50,"canal":"midia"}   (canal: midia, toque ou alarme; nivel de 0 a 100)
+        {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas: ${Wallpapers.names()})
+        {"tipo":"evento","titulo":"Dentista","inicio":"2026-12-10T14:00","fim":"2026-12-10T15:00","local":""}
+        {"tipo":"ligar","numero":"11999999999"}
+        {"tipo":"rota","destino":"Shopping Ibirapuera"}
+        {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}
+        {"tipo":"configuracao","qual":"wifi"}   (qual: wifi, bluetooth, som, tela, bateria, apps, geral)
+    """.trimIndent()
+
+    val TAG = Regex("""\[\[\s*a[cç][aã]o\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** Executa uma ação e devolve uma frase curta de resultado (ou erro). */
+    fun run(ctx: Context, json: String, apps: List<AppEntry>): Result<String> = runCatching {
+        val a = JSONObject(json.trim())
+        when (val tipo = a.optString("tipo").lowercase()) {
+            "alarme" -> alarm(ctx, a)
+            "timer" -> {
+                val s = a.optInt("segundos").coerceIn(1, 86_399)
+                start(ctx, Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, s)
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("rotulo", "Lume"))
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+                "Timer de ${duration(s)} iniciado"
+            }
+            "ver_alarmes" -> { start(ctx, Intent(AlarmClock.ACTION_SHOW_ALARMS)); "Abrindo os alarmes" }
+            "abrir_app" -> {
+                val app = findApp(apps, a.optString("nome")) ?: error("Não achei o app “${a.optString("nome")}”")
+                start(ctx, ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: error("Esse app não abre"))
+                "Abrindo ${app.label}"
+            }
+            "lanterna" -> {
+                val cm = ctx.getSystemService(CameraManager::class.java)
+                val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                    ?: error("Este celular não tem lanterna")
+                val on = a.optBoolean("ligar", true)
+                cm.setTorchMode(id, on)
+                if (on) "Lanterna ligada" else "Lanterna desligada"
+            }
+            "volume" -> {
+                val am = ctx.getSystemService(AudioManager::class.java)
+                val stream = when (a.optString("canal")) { "toque" -> AudioManager.STREAM_RING; "alarme" -> AudioManager.STREAM_ALARM; else -> AudioManager.STREAM_MUSIC }
+                val pct = a.optInt("nivel", 50).coerceIn(0, 100)
+                am.setStreamVolume(stream, am.getStreamMaxVolume(stream) * pct / 100, AudioManager.FLAG_SHOW_UI)
+                "Volume em $pct%"
+            }
+            "papel_de_parede" -> {
+                val w = Wallpapers.find(a.optString("tema")) ?: error("Não conheço o tema “${a.optString("tema")}”")
+                val onde = a.optString("onde", "ambos")
+                Wallpapers.apply(ctx, w, home = onde != "bloqueio", lock = onde != "inicio")
+                "Papel de parede “${w.name}” aplicado" + when (onde) { "inicio" -> " na tela inicial"; "bloqueio" -> " na tela de bloqueio"; else -> "" }
+            }
+            "evento" -> {
+                val i = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+                    .putExtra(CalendarContract.Events.TITLE, a.optString("titulo"))
+                    .putExtra(CalendarContract.Events.EVENT_LOCATION, a.optString("local"))
+                millis(a.optString("inicio"))?.let { i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, it) }
+                millis(a.optString("fim"))?.let { i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, it) }
+                start(ctx, i); "Abrindo a agenda para salvar o evento"
+            }
+            "ligar" -> { start(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + a.optString("numero")))); "Abrindo o discador" }
+            "rota" -> { start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.optString("destino"))))); "Abrindo o mapa" }
+            "pesquisar" -> { start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(a.optString("texto"))))); "Pesquisando" }
+            "configuracao" -> {
+                val action = when (a.optString("qual")) {
+                    "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                    "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                    "som" -> Settings.ACTION_SOUND_SETTINGS
+                    "tela" -> Settings.ACTION_DISPLAY_SETTINGS
+                    "bateria" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                    "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+                    else -> Settings.ACTION_SETTINGS
+                }
+                start(ctx, Intent(action)); "Abrindo as configurações"
+            }
+            else -> error("Ação desconhecida: $tipo")
+        }
+    }
+
+    private fun alarm(ctx: Context, a: JSONObject): String {
+        val h = a.optInt("hora", -1).also { require(it in 0..23) { "Hora inválida" } }
+        val m = a.optInt("minuto", 0).coerceIn(0, 59)
+        val i = Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, h)
+            .putExtra(AlarmClock.EXTRA_MINUTES, m)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        a.optString("rotulo").takeIf { it.isNotBlank() }?.let { i.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+        val days = a.optJSONArray("dias")?.let { arr -> (0 until arr.length()).mapNotNull { DAYS[norm(arr.optString(it)).take(3)] } }.orEmpty()
+        if (days.isNotEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, ArrayList(days))
+        start(ctx, i)
+        return "Alarme criado para %02d:%02d".format(h, m) + if (days.isNotEmpty()) " (repete)" else ""
+    }
+
+    private val DAYS = mapOf(
+        "dom" to java.util.Calendar.SUNDAY, "seg" to java.util.Calendar.MONDAY, "ter" to java.util.Calendar.TUESDAY,
+        "qua" to java.util.Calendar.WEDNESDAY, "qui" to java.util.Calendar.THURSDAY, "sex" to java.util.Calendar.FRIDAY,
+        "sab" to java.util.Calendar.SATURDAY,
+    )
+
+    private fun start(ctx: Context, i: Intent) {
+        try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: ActivityNotFoundException) { error("Nenhum app do celular faz isso") }
+    }
+
+    fun findApp(apps: List<AppEntry>, name: String): AppEntry? {
+        val n = norm(name)
+        if (n.isBlank()) return null
+        return apps.firstOrNull { norm(it.label) == n }
+            ?: apps.firstOrNull { norm(it.label).startsWith(n) }
+            ?: apps.firstOrNull { norm(it.label).contains(n) || n.contains(norm(it.label)) }
+            ?: apps.firstOrNull { it.pkg.contains(n.replace(" ", "")) }
+    }
+
+    private fun norm(s: String) = Normalizer.normalize(s.lowercase().trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+    private fun millis(s: String): Long? = runCatching {
+        LocalDateTime.parse(s.take(16), DateTimeFormatter.ISO_LOCAL_DATE_TIME).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }.getOrNull()
+
+    private fun duration(s: Int) = when {
+        s < 60 -> "$s s"
+        s % 60 == 0 && s < 3600 -> "${s / 60} min"
+        s < 3600 -> "${s / 60} min ${s % 60} s"
+        else -> "${s / 3600} h ${(s % 3600) / 60} min"
+    }
+}

@@ -6,6 +6,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Nuvem (Firebase): só liga se existir app/google-services.json (vem do Secret GOOGLE_SERVICES_JSON no GitHub).
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 // Versão vem da tag do GitHub (ex.: v1.2.3 -> -PappVersion=1.2.3)
 val appVersion = (project.findProperty("appVersion") as String?) ?: "1.0.0"
 fun versionCodeOf(v: String): Int {
@@ -84,4 +87,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+    // Nuvem: login com Google + banco Firestore (o "cérebro" da Lume)
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

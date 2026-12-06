@@ -8,7 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lume.launcher.agent.Actions
 import com.lume.launcher.ai.Gemini
+import com.lume.launcher.cloud.Cloud
 import com.lume.launcher.data.AppEntry
 import com.lume.launcher.data.Apps
 import com.lume.launcher.data.ChatMessage
@@ -57,8 +59,6 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var geminiKey by mutableStateOf(prefs.geminiKey)
         private set
-    var geminiModel by mutableStateOf(prefs.geminiModel)
-        private set
     var update by mutableStateOf<UpdateState>(UpdateState.Idle)
         private set
     var checkingUpdate by mutableStateOf(false)
@@ -71,8 +71,14 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
 
     private val userKey get() = account ?: "local"
 
+    /** Nuvem ligada = entrou com Google e o APK tem o Firebase. */
+    var cloudOn by mutableStateOf(false)
+        private set
+    var signingIn by mutableStateOf(false)
+        private set
+
     val firstName: String?
-        get() = account?.substringBefore("@")
+        get() = Cloud.displayName?.substringBefore(" ")?.takeIf { it.isNotBlank() } ?: account?.substringBefore("@")
             ?.split('.', '_', '-')?.firstOrNull()
             ?.filter { it.isLetter() }
             ?.takeIf { it.isNotBlank() }
@@ -85,6 +91,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     init {
         Gemini.androidPackage = app.packageName
         Gemini.androidCertSha1 = signingSha1(app)
+        if (Cloud.init(app) && Cloud.uid != null) {
+            cloudOn = true
+            Cloud.email?.let { if (it != account) { prefs.accountEmail = it; account = it } }
+        }
         reloadUserData()
     }
 
@@ -102,7 +112,42 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Home
     }
 
+    val cloudAvailable get() = Cloud.available
+
+    /** Entrar com Google de verdade (Firebase): liga a nuvem/cérebro da Lume. */
+    fun signInWithGoogle(activity: android.app.Activity, fallback: () -> Unit) {
+        if (!Cloud.available) { fallback(); return }
+        if (signingIn) return
+        signingIn = true
+        viewModelScope.launch {
+            try {
+                val email = Cloud.signIn(activity)
+                val before = account ?: "local"
+                cloudOn = true
+                onAccountChosen(email)
+                migrateLocalMemories(listOf(before, email, "local").distinct())
+            } catch (e: Exception) {
+                toast = e.message ?: "Não foi possível entrar"
+            } finally {
+                signingIn = false
+            }
+        }
+    }
+
+    /** Leva para a nuvem o que a Lume já tinha aprendido só no celular. */
+    private suspend fun migrateLocalMemories(users: List<String>) {
+        runCatching {
+            val cloud = Cloud.memories().map { it.text.lowercase() }.toSet()
+            val local = withContext(Dispatchers.IO) { users.flatMap { db.memories(it) } }
+            local.filter { it.text.lowercase() !in cloud }.distinctBy { it.text.lowercase() }
+                .forEach { Cloud.addMemory(it.text, it.kind, it.createdAt) }
+            memories = Cloud.memories()
+        }
+    }
+
     fun logout() {
+        Cloud.signOut()
+        cloudOn = false
         prefs.accountEmail = null
         prefs.skippedLogin = false
         account = null
@@ -113,9 +158,32 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     private fun reloadUserData() {
         val user = userKey
         viewModelScope.launch {
-            val (msgs, mems) = withContext(Dispatchers.IO) { db.messages(user) to db.memories(user) }
+            val msgs = withContext(Dispatchers.IO) { db.messages(user) }
             messages.clear(); messages.addAll(msgs)
-            memories = mems
+            memories = loadMemories(user)
+        }
+    }
+
+    private suspend fun loadMemories(user: String = userKey): List<Memory> =
+        if (cloudOn) runCatching { Cloud.memories() }.getOrElse { withContext(Dispatchers.IO) { db.memories(user) } }
+        else withContext(Dispatchers.IO) { db.memories(user) }
+
+    private suspend fun addMemory(user: String, text: String, kind: String) {
+        if (cloudOn) runCatching { Cloud.addMemory(text, kind) }.onFailure { withContext(Dispatchers.IO) { db.addMemory(user, text, kind) } }
+        else withContext(Dispatchers.IO) { db.addMemory(user, text, kind) }
+    }
+
+    private suspend fun removeMemory(m: Memory) {
+        if (cloudOn && m.id.toLongOrNull() == null) runCatching { Cloud.deleteMemory(m.id) }
+        else withContext(Dispatchers.IO) { db.deleteMemory(m.id) }
+    }
+
+    fun applyWallpaper(t: com.lume.launcher.agent.Wallpapers.Theme, home: Boolean, lock: Boolean) {
+        viewModelScope.launch {
+            toast = withContext(Dispatchers.IO) {
+                runCatching { com.lume.launcher.agent.Wallpapers.apply(getApplication(), t, home, lock) }
+                    .fold({ "Papel de parede “${t.name}” aplicado" }, { "Não deu para trocar: ${it.message}" })
+            }
         }
     }
 
@@ -125,6 +193,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             hasUsageAccess = Usage.hasAccess(app)
             if (hasUsageAccess) usage = withContext(Dispatchers.IO) { runCatching { Usage.summary(app) }.getOrNull() }
+            // A cada 3 horas, o resumo de uso vai para a nuvem (a Lume aprende a rotina de apps).
+            val u = usage
+            if (cloudOn && u != null && System.currentTimeMillis() - prefs.lastUsageSync > 3 * 60 * 60 * 1000L) {
+                runCatching { Cloud.saveAppUsage(u.weekTop, u.today / 60_000, u.week / 60_000) }
+                    .onSuccess { prefs.lastUsageSync = System.currentTimeMillis() }
+            }
         }
     }
 
@@ -143,12 +217,6 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- IA ----------
-    fun saveModel(model: String) {
-        prefs.geminiModel = model
-        geminiModel = prefs.geminiModel
-        toast = "Modelo da IA salvo"
-    }
-
     fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty() || thinking) return
@@ -164,14 +232,31 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             streamingText = null
             try {
                 val history = messages.filter { it.id >= 0 }.takeLast(16)
-                val reply = Gemini.chat(apiKey, geminiModel, systemPrompt(), history) { partial ->
+                val reply = Gemini.chat(apiKey, Gemini.MODEL, systemPrompt(), history) { partial ->
                     val visible = partial.substringBefore("[[").trim()
                     viewModelScope.launch { if (thinking) streamingText = visible }
                 }
-                val facts = MEMORY_TAG.findAll(reply).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
-                val clean = reply.replace(MEMORY_TAG, "").trim().ifEmpty { if (facts.isNotEmpty()) "Anotado! 📝" else "…" }
-                withContext(Dispatchers.IO) { facts.forEach { db.addMemory(user, it) } }
-                if (facts.isNotEmpty()) memories = withContext(Dispatchers.IO) { db.memories(user) }
+                // 1) Memória: o que aprender e o que esquecer.
+                val facts = MEMORY_TAG.findAll(reply).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.map { raw ->
+                    val kind = raw.substringBefore("|", "").trim().lowercase().takeIf { it in KINDS } ?: "geral"
+                    kind to raw.substringAfter("|").trim()
+                }.filter { it.second.isNotEmpty() }.toList()
+                val forget = FORGET_TAG.findAll(reply).map { it.groupValues[1].trim().lowercase() }.filter { it.length > 2 }.toList()
+                // 2) Ações no celular.
+                val actions = Actions.TAG.findAll(reply).map { it.groupValues[1] }.toList()
+                val results = withContext(Dispatchers.IO) {
+                    actions.map { Actions.run(getApplication(), it, apps) }
+                }
+                var clean = reply.replace(MEMORY_TAG, "").replace(FORGET_TAG, "").replace(Actions.TAG, "").trim()
+                val failed = results.mapNotNull { it.exceptionOrNull()?.message }
+                if (failed.isNotEmpty()) clean += "\n\n⚠️ " + failed.joinToString("\n⚠️ ")
+                if (clean.isEmpty()) clean = results.mapNotNull { it.getOrNull() }.joinToString("\n") { "✅ $it" }
+                    .ifEmpty { if (facts.isNotEmpty()) "Anotado! 📝" else "…" }
+
+                if (forget.isNotEmpty()) memories.filter { m -> forget.any { m.text.lowercase().contains(it) || it.contains(m.text.lowercase()) } }
+                    .forEach { removeMemory(it) }
+                facts.forEach { (kind, fact) -> addMemory(user, fact, kind) }
+                if (facts.isNotEmpty() || forget.isNotEmpty()) memories = loadMemories(user)
                 messages.add(withContext(Dispatchers.IO) { db.addMessage(user, "model", clean) })
             } catch (e: Exception) {
                 messages.add(ChatMessage(-1, "model", "⚠️ Não consegui responder: ${e.message}", System.currentTimeMillis()))
@@ -185,21 +270,42 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     private fun systemPrompt(): String {
         val now = LocalDateTime.now()
             .format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")))
-        val mem = if (memories.isEmpty()) "(nenhuma ainda)" else memories.joinToString("\n") { "- ${it.text}" }
+        val mem = if (memories.isEmpty()) "(nada ainda)"
+            else memories.groupBy { it.kind }.entries.joinToString("\n") { (k, l) -> "[$k]\n" + l.joinToString("\n") { "- ${it.text}" } }
+        val u = usage
+        val usageText = if (u == null) "(sem acesso ao tempo de uso)" else buildString {
+            append("Hoje: ${u.today / 60_000} min de tela. ")
+            if (u.top.isNotEmpty()) append("Mais usados hoje: " + u.top.joinToString { "${it.first} (${it.second / 60_000} min)" } + ". ")
+            if (u.weekTop.isNotEmpty()) append("Mais usados na semana: " + u.weekTop.joinToString { "${it.first} (${it.second / 60_000} min)" } + ".")
+        }
+        val installed = apps.joinToString(", ") { it.label }
         return """
-            Você é a Lume, a assistente pessoal que vive dentro do launcher (tela inicial) do celular Android do usuário.
-            Seu objetivo é ajudar no dia a dia: organizar a rotina, planejar, lembrar coisas, tirar dúvidas e dar ideias práticas.
+            Você é a Lume, a assistente pessoal e agente que vive dentro do launcher (tela inicial) do celular Android do usuário.
+            Você conversa, ajuda no dia a dia (rotina, planos, lembretes, dúvidas, ideias) e também FAZ coisas no celular.
             Responda sempre em português do Brasil, de forma curta, clara e calorosa. Use listas quando ajudar.
             Agora é $now.
             Nome do usuário: ${firstName ?: "não informado"}.
 
-            O que você já sabe sobre o usuário:
+            O QUE VOCÊ SABE SOBRE O USUÁRIO (sua memória${if (cloudOn) " na nuvem" else ""}):
             $mem
 
-            Memória: quando o usuário contar algo duradouro sobre ele (rotina, preferências, pessoas, metas, datas importantes)
-            ou pedir para você lembrar de algo, adicione no FINAL da resposta uma linha por fato no formato exato
-            [[lembrar: fato curto em terceira pessoa]]. Não repita fatos que já estão na lista acima.
-            Essas linhas são escondidas do usuário e salvas no banco de dados.
+            USO DO CELULAR: $usageText
+            APPS INSTALADOS: $installed
+
+            AÇÕES NO CELULAR: quando o usuário pedir para fazer algo que está na lista abaixo, faça de verdade colocando no FINAL
+            da resposta uma linha [[acao: {json}]] por ação, com JSON válido, e diga em poucas palavras o que fez.
+            Se faltar algo essencial (ex.: a hora do alarme), pergunte antes. Para horários relativos ("daqui a 20 minutos")
+            calcule a partir de agora. Se pedirem algo fora da lista, explique que ainda não consegue fazer isso.
+            ${Actions.CATALOG.replace("\n", "\n            ")}
+
+            MEMÓRIA: você aprende sobre o usuário a cada conversa. Quando ele contar algo duradouro ou útil para o futuro
+            (nome, apelido, aniversário e datas importantes, família, amigos e pets, onde mora, trabalho/estudo, rotina,
+            gostos, metas, saúde que ele mencionar, dúvidas e assuntos que ele pergunta com frequência) ou pedir para lembrar,
+            adicione no FINAL da resposta uma linha por fato no formato exato [[lembrar: tipo | fato curto em terceira pessoa]].
+            Tipos: ${KINDS.joinToString(", ")}.
+            Se um fato mudou ou o usuário pedir para esquecer, use [[esquecer: trecho do fato antigo]] (e lembre o novo, se houver).
+            Não repita fatos que já estão na memória. Use a memória com naturalidade, sem ficar listando o que sabe.
+            Essas linhas [[...]] são escondidas do usuário.
         """.trimIndent()
     }
 
@@ -214,7 +320,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteMemory(m: Memory) {
         val user = userKey
         viewModelScope.launch {
-            memories = withContext(Dispatchers.IO) { db.deleteMemory(m.id); db.memories(user) }
+            removeMemory(m)
+            memories = loadMemories(user)
         }
     }
 
@@ -273,6 +380,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull()
 
     companion object {
-        private val MEMORY_TAG = Regex("""\[\[\s*lembrar\s*:(.*?)]]""", RegexOption.IGNORE_CASE)
+        private val MEMORY_TAG = Regex("""\[\[\s*lembrar\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val FORGET_TAG = Regex("""\[\[\s*esquecer\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val KINDS = listOf("perfil", "datas", "pessoas", "rotina", "gostos", "metas", "interesses", "saude", "geral")
     }
 }

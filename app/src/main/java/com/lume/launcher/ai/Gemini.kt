@@ -25,6 +25,9 @@ object Gemini {
     var androidPackage: String? = null
     var androidCertSha1: String? = null
 
+    /** O mesmo modelo para todo mundo (rápido e barato). */
+    const val MODEL = "gemini-flash-lite-latest"
+
     private const val TOTAL_TIMEOUT_MS = 60_000L
 
     @Volatile private var current: HttpURLConnection? = null

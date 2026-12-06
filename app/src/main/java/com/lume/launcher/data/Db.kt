@@ -6,13 +6,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 data class ChatMessage(val id: Long, val role: String, val text: String, val createdAt: Long)
-data class Memory(val id: Long, val text: String, val createdAt: Long)
+data class Memory(val id: String, val text: String, val kind: String, val createdAt: Long)
 
 /**
  * Banco de dados local do usuário. Tudo é separado por e-mail da conta,
  * então já está pronto para vários usuários no futuro.
  */
-class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -37,12 +37,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 1) {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_email TEXT NOT NULL,
                 text TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'geral',
                 created_at INTEGER NOT NULL)"""
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Migrações futuras entram aqui (nunca apagar dados do usuário).
+        // Migrações (nunca apagar dados do usuário).
+        if (oldVersion < 2) db.execSQL("ALTER TABLE memories ADD COLUMN kind TEXT NOT NULL DEFAULT 'geral'")
     }
 
     fun upsertUser(email: String, displayName: String?) {
@@ -77,20 +79,20 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 1) {
         writableDatabase.delete("messages", "user_email=?", arrayOf(user))
     }
 
-    fun addMemory(user: String, text: String) {
+    fun addMemory(user: String, text: String, kind: String = "geral") {
         writableDatabase.insert("memories", null, ContentValues().apply {
-            put("user_email", user); put("text", text); put("created_at", System.currentTimeMillis())
+            put("user_email", user); put("text", text); put("kind", kind); put("created_at", System.currentTimeMillis())
         })
     }
 
     fun memories(user: String): List<Memory> =
         readableDatabase.rawQuery(
-            "SELECT id, text, created_at FROM memories WHERE user_email=? ORDER BY id ASC", arrayOf(user)
+            "SELECT id, text, kind, created_at FROM memories WHERE user_email=? ORDER BY id ASC", arrayOf(user)
         ).use { c ->
-            buildList { while (c.moveToNext()) add(Memory(c.getLong(0), c.getString(1), c.getLong(2))) }
+            buildList { while (c.moveToNext()) add(Memory(c.getLong(0).toString(), c.getString(1), c.getString(2), c.getLong(3))) }
         }
 
-    fun deleteMemory(id: Long) {
-        writableDatabase.delete("memories", "id=?", arrayOf(id.toString()))
+    fun deleteMemory(id: String) {
+        writableDatabase.delete("memories", "id=?", arrayOf(id))
     }
 }
