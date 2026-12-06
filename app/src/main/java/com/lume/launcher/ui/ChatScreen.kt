@@ -64,13 +64,13 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
 
     fun submit() { if (input.isNotBlank() && !vm.thinking) { vm.send(input); input = "" } }
 
-    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)).systemBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(C.screen).systemBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.screen = Screen.Home }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(Amber))
-            Text("  Lume", fontSize = 20.sp, color = Cream, modifier = Modifier.weight(1f))
+            Text("  Lume", fontSize = 20.sp, color = C.text, modifier = Modifier.weight(1f))
             if (vm.messages.isNotEmpty()) IconButton(onClick = { confirmClear = true }) {
-                Icon(Icons.Default.Delete, "Limpar conversa", tint = Color.White.copy(alpha = 0.6f))
+                Icon(Icons.Default.Delete, "Limpar conversa", tint = C.text.copy(alpha = 0.6f))
             }
         }
 
@@ -81,18 +81,18 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
         ) {
             if (vm.messages.isEmpty()) item {
                 Column(Modifier.padding(top = 32.dp, start = 8.dp, end = 8.dp)) {
-                    Text("Oi${vm.firstName?.let { ", $it" } ?: ""}! Como posso ajudar hoje?", fontSize = 22.sp, color = Color.White)
+                    Text("Oi${vm.firstName?.let { ", $it" } ?: ""}! Como posso ajudar hoje?", fontSize = 22.sp, color = C.text)
                     if (!vm.aiReady) {
                         Spacer(Modifier.height(12.dp))
-                        Text("A IA ainda não está ativada nesta versão. Verifique se há atualização.", color = Amber)
+                        Text("A IA ainda não está ativada nesta versão. Verifique se há atualização.", color = C.accentText)
                         TextButton(onClick = { vm.screen = Screen.Settings }) { Text("Abrir configurações") }
                     }
                     Spacer(Modifier.height(20.dp))
                     suggestions.forEach { s ->
                         Text(
-                            s, color = Color.White.copy(alpha = 0.85f),
+                            s, color = C.text.copy(alpha = 0.85f),
                             modifier = Modifier.padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.08f)).clickable { vm.send(s) }
+                                .background(C.text.copy(alpha = 0.08f)).clickable { vm.send(s) }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
@@ -122,14 +122,14 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
                 maxLines = 5,
                 shape = RoundedCornerShape(24.dp),
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.White.copy(alpha = 0.1f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.1f),
+                    focusedContainerColor = C.text.copy(alpha = 0.1f),
+                    unfocusedContainerColor = C.text.copy(alpha = 0.1f),
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
                 modifier = Modifier.weight(1f)
             )
-            if (input.isBlank()) IconButton(onClick = onVoice) { Icon(MicIcon, "Falar", tint = Color.White) }
+            if (input.isBlank()) IconButton(onClick = onVoice) { Icon(MicIcon, "Falar", tint = C.text) }
             else IconButton(onClick = ::submit, enabled = !vm.thinking) { Icon(Icons.AutoMirrored.Filled.Send, "Enviar", tint = Amber) }
         }
     }
@@ -149,11 +149,11 @@ private fun Bubble(mine: Boolean, text: String, dim: Boolean = false) {
         SelectionContainer {
             Text(
                 text,
-                color = if (mine) Color(0xFF1A1300) else Color.White.copy(alpha = if (dim) 0.5f else 0.95f),
+                color = if (mine) Color(0xFF1A1300) else C.text.copy(alpha = if (dim) 0.5f else 0.95f),
                 fontSize = 16.sp,
                 modifier = Modifier.widthIn(max = 320.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(if (mine) Amber else Panel)
+                    .background(if (mine) Amber else C.card)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             )
         }

@@ -65,7 +65,7 @@ fun DrawerScreen(vm: LumeViewModel) {
     fun launch(app: AppEntry) { Apps.launch(ctx, app); vm.screen = Screen.Home }
     fun askLume() { vm.send(q); vm.screen = Screen.Chat }
 
-    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f)).systemBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(C.screen).systemBarsPadding().imePadding()) {
         TextField(
             value = q, onValueChange = { q = it },
             placeholder = { Text("Buscar apps ou perguntar à Lume") },
@@ -80,8 +80,8 @@ fun DrawerScreen(vm: LumeViewModel) {
             }),
             shape = RoundedCornerShape(28.dp),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.White.copy(alpha = 0.1f),
-                unfocusedContainerColor = Color.White.copy(alpha = 0.1f),
+                focusedContainerColor = C.text.copy(alpha = 0.1f),
+                unfocusedContainerColor = C.text.copy(alpha = 0.1f),
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
@@ -95,7 +95,7 @@ fun DrawerScreen(vm: LumeViewModel) {
                 ) {
                     Box(Modifier.size(12.dp).background(Amber, RoundedCornerShape(6.dp)))
                     Spacer(Modifier.width(18.dp))
-                    Text("Perguntar à Lume: “$q”", color = Amber, fontSize = 16.sp)
+                    Text("Perguntar à Lume: “$q”", color = C.accentText, fontSize = 16.sp)
                 }
             }
             items(list, key = { it.key }) { app -> AppRow(vm, app) { launch(app) } }
@@ -117,13 +117,9 @@ private fun AppRow(vm: LumeViewModel, app: AppEntry, onClick: () -> Unit) {
         ) {
             Image(app.icon, null, Modifier.size(38.dp))
             Spacer(Modifier.width(18.dp))
-            Text(app.label, fontSize = 18.sp, color = Color.White)
+            Text(app.label, fontSize = 18.sp, color = C.text)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(if (vm.isFavorite(app)) "Remover da tela inicial" else "Fixar na tela inicial") },
-                onClick = { vm.toggleFavorite(app); menu = false }
-            )
             DropdownMenuItem(text = { Text("Informações do app") }, onClick = { Apps.openInfo(ctx, app.pkg); menu = false })
             DropdownMenuItem(text = { Text("Desinstalar") }, onClick = { Apps.uninstall(ctx, app.pkg); menu = false })
         }

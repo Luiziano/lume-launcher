@@ -28,14 +28,14 @@ import com.lume.launcher.LumeViewModel
 @Composable
 fun LoginScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)).systemBarsPadding().padding(32.dp),
+        Modifier.fillMaxSize().background(C.screen).systemBarsPadding().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(72.dp).clip(CircleShape).background(Amber))
         Spacer(Modifier.height(24.dp))
-        Text("Lume", fontSize = 44.sp, fontWeight = FontWeight.Light, color = Cream)
-        Text("Seu dia, mais leve.", fontSize = 16.sp, color = Color.White.copy(alpha = 0.6f))
+        Text("Lume", fontSize = 44.sp, fontWeight = FontWeight.Light, color = C.text)
+        Text("Seu dia, mais leve.", fontSize = 16.sp, color = C.text.copy(alpha = 0.6f))
         Spacer(Modifier.height(56.dp))
         Button(onClick = onPickAccount, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Continuar com a conta Google", fontSize = 16.sp)
@@ -43,9 +43,9 @@ fun LoginScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             "Escolha uma das contas que já estão no celular. Sem digitar e-mail nem senha.",
-            fontSize = 13.sp, color = Color.White.copy(alpha = 0.5f)
+            fontSize = 13.sp, color = C.text.copy(alpha = 0.5f)
         )
         Spacer(Modifier.height(16.dp))
-        TextButton(onClick = vm::skipLogin) { Text("Usar sem conta", color = Color.White.copy(alpha = 0.7f)) }
+        TextButton(onClick = vm::skipLogin) { Text("Usar sem conta", color = C.text.copy(alpha = 0.7f)) }
     }
 }

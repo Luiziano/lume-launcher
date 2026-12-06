@@ -15,6 +15,8 @@ import com.lume.launcher.data.ChatMessage
 import com.lume.launcher.data.Db
 import com.lume.launcher.data.Memory
 import com.lume.launcher.data.Prefs
+import com.lume.launcher.data.Usage
+import com.lume.launcher.data.UsageSummary
 import com.lume.launcher.update.Release
 import com.lume.launcher.update.Updater
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var checkingUpdate by mutableStateOf(false)
         private set
     var toast by mutableStateOf<String?>(null)
+    var hasUsageAccess by mutableStateOf(false)
+        private set
+    var usage by mutableStateOf<UsageSummary?>(null)
+        private set
 
     private val userKey get() = account ?: "local"
 
@@ -110,6 +116,15 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             val (msgs, mems) = withContext(Dispatchers.IO) { db.messages(user) to db.memories(user) }
             messages.clear(); messages.addAll(msgs)
             memories = mems
+        }
+    }
+
+    // ---------- Tempo de uso ----------
+    fun refreshUsage() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            hasUsageAccess = Usage.hasAccess(app)
+            if (hasUsageAccess) usage = withContext(Dispatchers.IO) { runCatching { Usage.summary(app) }.getOrNull() }
         }
     }
 
