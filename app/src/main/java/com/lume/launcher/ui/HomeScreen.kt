@@ -215,14 +215,19 @@ private fun UsageCard(vm: LumeViewModel) {
         Text("Tempo de uso", color = C.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         if (!vm.hasUsageAccess) {
             Spacer(Modifier.weight(1f))
-            Text("Use o celular com mais consciência", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 27.sp)
-            Spacer(Modifier.height(8.dp))
+            Text("Use o celular com mais consciência", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 25.sp)
+            Spacer(Modifier.height(6.dp))
             Text(
-                "Permita o acesso ao uso para a Lume mostrar seu tempo de tela do dia e da semana. Os dados ficam só no seu celular.",
-                color = C.muted, fontSize = 14.sp, lineHeight = 19.sp
+                "Permita o acesso ao uso para ver seu tempo de tela. Os dados ficam só no celular.",
+                color = C.muted, fontSize = 13.sp, lineHeight = 18.sp
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Button(onClick = { Usage.openSettings(ctx) }) { Text("Permitir acesso") }
+            Text(
+                "Apareceu “Acesso negado”? Toque aqui: Informações do app → ⋮ → Permitir configurações restritas. Depois toque em Permitir acesso de novo.",
+                color = C.accentText, fontSize = 12.sp, lineHeight = 16.sp,
+                modifier = Modifier.padding(top = 8.dp).clickable { com.lume.launcher.data.Apps.openInfo(ctx, ctx.packageName) }
+            )
             Spacer(Modifier.weight(1f))
             return@Glass
         }
