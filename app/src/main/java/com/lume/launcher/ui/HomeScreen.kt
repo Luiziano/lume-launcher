@@ -9,7 +9,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +66,7 @@ import java.util.Locale
 private val ptBR = Locale("pt", "BR")
 
 @Composable
-fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
+fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabled: Boolean = true) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -72,7 +74,6 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             delay(60_000 - System.currentTimeMillis() % 60_000)
         }
     }
-    var drag by remember { mutableStateOf(0f) }
     var usageDialog by remember { mutableStateOf(false) }
     val onWall = rememberOnWallpaper()
 
@@ -81,13 +82,13 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             .background(C.scrim)
             // Dois toques em qualquer lugar vazio da tela abrem as configurações.
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { vm.screen = Screen.Settings }) }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = { if (drag < -120f) vm.screen = Screen.Drawer },
-                    onVerticalDrag = { _, d -> drag += d }
-                )
-            }
+            // Arrastar para cima puxa a gaveta junto com o dedo.
+            .draggable(
+                state = rememberDraggableState { drawer.drag(it) },
+                orientation = Orientation.Vertical,
+                enabled = enabled,
+                onDragStopped = { v -> drawer.release(v) }
+            )
             .systemBarsPadding()
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {

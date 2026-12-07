@@ -54,7 +54,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 otimiza o Compose (animações bem mais fluidas) e deixa o APK menor.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
         debug {
@@ -87,6 +90,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1") // pré-compila o Compose: menos travadas na 1ª vez
     implementation("io.coil-kt:coil-compose:2.7.0") // miniaturas da biblioteca de papéis de parede
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     // Nuvem: login com Google + banco Firestore (o "cérebro" da Lume)

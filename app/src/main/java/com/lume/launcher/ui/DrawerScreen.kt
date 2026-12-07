@@ -8,7 +8,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -84,7 +90,7 @@ import java.text.Normalizer
 private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 
 @Composable
-fun DrawerScreen(vm: LumeViewModel) {
+fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
     val ctx = LocalContext.current
     val focusManager = LocalFocusManager.current
     var q by remember { mutableStateOf("") }
@@ -93,7 +99,6 @@ fun DrawerScreen(vm: LumeViewModel) {
     var lastFolder by remember { mutableStateOf<String?>(null) }
     val tileCenters = remember { mutableMapOf<String, Offset>() }
     var rootSize by remember { mutableStateOf(IntSize(1, 1)) }
-    val seen = remember { mutableStateMapOf<String, Boolean>() }
     val results = remember(q, vm.apps) {
         val nq = norm(q.trim())
         if (nq.isEmpty()) emptyList() else vm.apps.filter { norm(it.label).contains(nq) }
@@ -107,8 +112,46 @@ fun DrawerScreen(vm: LumeViewModel) {
 
     BackHandler(enabled = openFolder != null) { openFolder = null }
 
+    // A gaveta continua montada depois de fechar: limpa a busca e a pasta para a próxima vez.
+    LaunchedEffect(vm.screen) {
+        if (vm.screen != Screen.Drawer) { q = ""; openFolder = null; focusManager.clearFocus() }
+    }
+
+    // Puxar a lista para baixo quando ela já está no topo fecha a gaveta, acompanhando o dedo.
+    val closeOnPull = remember(drawer) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Gaveta meio fechada e o dedo subindo de novo: reabre antes de rolar a lista.
+                if (source == NestedScrollSource.UserInput && drawer.progress < 1f && available.y < 0f) {
+                    drawer.drag(available.y); return available
+                }
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    drawer.drag(available.y); return available
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (drawer.progress < 1f) { drawer.release(available.y); return available }
+                return Velocity.Zero
+            }
+        }
+    }
+
     val bg = if (C.dark) Color(0xFF0A0C19).copy(alpha = 0.72f) else Color(0xFFF2F2F7).copy(alpha = 0.82f)
-    Box(Modifier.fillMaxSize().background(bg).onGloballyPositioned { rootSize = it.size }) {
+    Box(
+        Modifier.fillMaxSize().background(bg).onGloballyPositioned { rootSize = it.size }
+            .nestedScroll(closeOnPull)
+            // Arrastar na parte de cima (busca) também fecha.
+            .draggable(
+                state = rememberDraggableState { drawer.drag(it) },
+                orientation = Orientation.Vertical,
+                enabled = openFolder == null,
+                onDragStopped = { v -> drawer.release(v) }
+            )
+    ) {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             TextField(
                 value = q, onValueChange = { q = it },
@@ -155,8 +198,8 @@ fun DrawerScreen(vm: LumeViewModel) {
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     itemsIndexed(folders, key = { _, f -> f.first }) { i, (name, apps) ->
-                        // Pastas surgem em cascata quando a gaveta abre (só na primeira vez que aparecem).
-                        Cascade(name, i, seen) {
+                        // Pastas surgem em cascata conforme a gaveta sobe (seguindo o dedo).
+                        Cascade(i, drawer) {
                             FolderTile(
                                 name, apps, onApp = ::launch,
                                 onOpen = { focusManager.clearFocus(); lastFolder = name; openFolder = name },
@@ -184,8 +227,8 @@ fun DrawerScreen(vm: LumeViewModel) {
         // A pasta cresce a partir do lugar onde ela estava, como no iPhone.
         AnimatedVisibility(
             visible = openFolder != null && current != null,
-            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.15f, transformOrigin = origin) + fadeIn(tween(160)),
-            exit = scaleOut(tween(240), targetScale = 0.15f, transformOrigin = origin) + fadeOut(tween(220)),
+            enter = scaleIn(spring(dampingRatio = 0.82f, stiffness = 650f), initialScale = 0.15f, transformOrigin = origin) + fadeIn(tween(160)),
+            exit = scaleOut(tween(200), targetScale = 0.15f, transformOrigin = origin) + fadeOut(tween(220)),
         ) {
             val (name, apps) = current ?: return@AnimatedVisibility
             Box(
@@ -214,22 +257,19 @@ fun DrawerScreen(vm: LumeViewModel) {
     }
 }
 
-/** Sobe e aparece com um atraso por posição; quem já apareceu não anima de novo ao rolar. */
+/**
+ * Sobe e aparece em cascata conforme a gaveta abre: cada pasta começa um pouco depois da anterior.
+ * Lê o progresso só na fase de desenho, então não recompõe nada durante a animação.
+ */
 @Composable
-private fun Cascade(key: String, index: Int, seen: MutableMap<String, Boolean>, content: @Composable () -> Unit) {
-    val first = seen[key] != true
-    val a = remember { Animatable(if (first) 0f else 1f) }
-    LaunchedEffect(Unit) {
-        if (first) {
-            seen[key] = true
-            delay(index.coerceAtMost(10) * 55L)
-            a.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow))
-        }
-    }
+private fun Cascade(index: Int, drawer: DrawerDrag, content: @Composable () -> Unit) {
+    val start = index.coerceAtMost(8) * 0.045f
     Box(Modifier.graphicsLayer {
-        alpha = a.value.coerceIn(0f, 1f)
-        translationY = (1f - a.value) * 120f
-        val sc = 0.88f + 0.12f * a.value
+        val t = ((drawer.progress - start) / (1f - start)).coerceIn(0f, 1f)
+        val e = 1f - (1f - t) * (1f - t) // desacelera no fim
+        alpha = e
+        translationY = (1f - e) * 90f
+        val sc = 0.9f + 0.1f * e
         scaleX = sc; scaleY = sc
     }) { content() }
 }
@@ -239,8 +279,8 @@ private fun Cascade(key: String, index: Int, seen: MutableMap<String, Boolean>, 
 private fun Pop(index: Int, content: @Composable () -> Unit) {
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay(80L + index.coerceAtMost(16) * 22L)
-        a.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow))
+        delay(40L + index.coerceAtMost(16) * 16L)
+        a.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 700f))
     }
     Box(Modifier.graphicsLayer {
         alpha = a.value.coerceIn(0f, 1f)
