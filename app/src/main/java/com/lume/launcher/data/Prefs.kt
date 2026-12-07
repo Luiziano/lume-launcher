@@ -26,6 +26,10 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_usage_sync", 0L)
         set(v) = sp.edit().putLong("last_usage_sync", v).apply()
 
+    var settingsHintSeen: Boolean
+        get() = sp.getBoolean("settings_hint_seen", false)
+        set(v) = sp.edit().putBoolean("settings_hint_seen", v).apply()
+
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) = sp.edit().putLong("last_update_check", v).apply()

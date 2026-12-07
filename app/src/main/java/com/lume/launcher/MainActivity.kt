@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
+            if (vm.screen != Screen.Chat) vm.newChat()
             vm.screen = Screen.Chat
             vm.send(it)
         }

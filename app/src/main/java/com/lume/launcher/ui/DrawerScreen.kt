@@ -2,6 +2,20 @@ package com.lume.launcher.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -75,6 +89,11 @@ fun DrawerScreen(vm: LumeViewModel) {
     val focusManager = LocalFocusManager.current
     var q by remember { mutableStateOf("") }
     var openFolder by remember { mutableStateOf<String?>(null) }
+    // Última pasta aberta (para a animação de fechar) e de onde ela saiu na tela.
+    var lastFolder by remember { mutableStateOf<String?>(null) }
+    val tileCenters = remember { mutableMapOf<String, Offset>() }
+    var rootSize by remember { mutableStateOf(IntSize(1, 1)) }
+    val seen = remember { mutableStateMapOf<String, Boolean>() }
     val results = remember(q, vm.apps) {
         val nq = norm(q.trim())
         if (nq.isEmpty()) emptyList() else vm.apps.filter { norm(it.label).contains(nq) }
@@ -84,12 +103,12 @@ fun DrawerScreen(vm: LumeViewModel) {
         AppCategory.ORDER.mapNotNull { c -> byCat[c]?.takeIf { it.isNotEmpty() }?.let { c to it } }
     }
     fun launch(app: AppEntry) { Apps.launch(ctx, app); vm.screen = Screen.Home }
-    fun askLume() { vm.send(q); vm.screen = Screen.Chat }
+    fun askLume() { vm.newChat(); vm.send(q); vm.screen = Screen.Chat }
 
     BackHandler(enabled = openFolder != null) { openFolder = null }
 
     val bg = if (C.dark) Color(0xFF0A0C19).copy(alpha = 0.72f) else Color(0xFFF2F2F7).copy(alpha = 0.82f)
-    Box(Modifier.fillMaxSize().background(bg)) {
+    Box(Modifier.fillMaxSize().background(bg).onGloballyPositioned { rootSize = it.size }) {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             TextField(
                 value = q, onValueChange = { q = it },
@@ -125,7 +144,7 @@ fun DrawerScreen(vm: LumeViewModel) {
                             Text("Perguntar à Lume: “$q”", color = C.accentText, fontSize = 16.sp)
                         }
                     }
-                    items(results, key = { it.key }) { app -> AppRow(app) { launch(app) } }
+                    items(results, key = { it.key }) { app -> Box(Modifier.animateItem()) { AppRow(app) { launch(app) } } }
                 }
             } else {
                 LazyVerticalGrid(
@@ -135,25 +154,42 @@ fun DrawerScreen(vm: LumeViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(22.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    items(folders, key = { it.first }) { (name, apps) ->
-                        FolderTile(name, apps, onApp = ::launch, onOpen = {
-                            focusManager.clearFocus(); openFolder = name
-                        })
+                    itemsIndexed(folders, key = { _, f -> f.first }) { i, (name, apps) ->
+                        // Pastas surgem em cascata quando a gaveta abre (só na primeira vez que aparecem).
+                        Cascade(name, i, seen) {
+                            FolderTile(
+                                name, apps, onApp = ::launch,
+                                onOpen = { focusManager.clearFocus(); lastFolder = name; openFolder = name },
+                                modifier = Modifier.onGloballyPositioned { c ->
+                                    tileCenters[name] = c.boundsInRoot().center
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
         // Pasta aberta: todos os apps daquela categoria.
-        val current = folders.firstOrNull { it.first == openFolder }
+        val current = folders.firstOrNull { it.first == (openFolder ?: lastFolder) }
+        val origin = tileCenters[openFolder ?: lastFolder]?.let {
+            TransformOrigin((it.x / rootSize.width).coerceIn(0f, 1f), (it.y / rootSize.height).coerceIn(0f, 1f))
+        } ?: TransformOrigin.Center
+        AnimatedVisibility(visible = openFolder != null, enter = fadeIn(tween(220)), exit = fadeOut(tween(260))) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { openFolder = null }
+            )
+        }
+        // A pasta cresce a partir do lugar onde ela estava, como no iPhone.
         AnimatedVisibility(
-            visible = current != null,
-            enter = fadeIn() + scaleIn(initialScale = 0.92f),
-            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+            visible = openFolder != null && current != null,
+            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.15f, transformOrigin = origin) + fadeIn(tween(160)),
+            exit = scaleOut(tween(240), targetScale = 0.15f, transformOrigin = origin) + fadeOut(tween(220)),
         ) {
             val (name, apps) = current ?: return@AnimatedVisibility
             Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
+                Modifier.fillMaxSize()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { openFolder = null }
                     .systemBarsPadding(),
                 contentAlignment = Alignment.Center
@@ -170,7 +206,7 @@ fun DrawerScreen(vm: LumeViewModel) {
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        items(apps, key = { it.key }) { app -> AppIconWithLabel(app) { launch(app) } }
+                        itemsIndexed(apps, key = { _, a -> a.key }) { i, app -> Pop(i) { AppIconWithLabel(app) { launch(app) } } }
                     }
                 }
             }
@@ -178,10 +214,45 @@ fun DrawerScreen(vm: LumeViewModel) {
     }
 }
 
+/** Sobe e aparece com um atraso por posição; quem já apareceu não anima de novo ao rolar. */
+@Composable
+private fun Cascade(key: String, index: Int, seen: MutableMap<String, Boolean>, content: @Composable () -> Unit) {
+    val first = seen[key] != true
+    val a = remember { Animatable(if (first) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (first) {
+            seen[key] = true
+            delay(index.coerceAtMost(10) * 55L)
+            a.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow))
+        }
+    }
+    Box(Modifier.graphicsLayer {
+        alpha = a.value.coerceIn(0f, 1f)
+        translationY = (1f - a.value) * 120f
+        val sc = 0.88f + 0.12f * a.value
+        scaleX = sc; scaleY = sc
+    }) { content() }
+}
+
+/** Ícone "pulando" para dentro da pasta aberta. */
+@Composable
+private fun Pop(index: Int, content: @Composable () -> Unit) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(80L + index.coerceAtMost(16) * 22L)
+        a.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow))
+    }
+    Box(Modifier.graphicsLayer {
+        alpha = a.value.coerceIn(0f, 1f)
+        val sc = 0.5f + 0.5f * a.value
+        scaleX = sc; scaleY = sc
+    }) { content() }
+}
+
 /** Pasta como na Biblioteca de Apps: 3 apps grandes + um quadradinho com os demais. */
 @Composable
-private fun FolderTile(name: String, apps: List<AppEntry>, onApp: (AppEntry) -> Unit, onOpen: () -> Unit) {
-    Column {
+private fun FolderTile(name: String, apps: List<AppEntry>, onApp: (AppEntry) -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
         Column(
             Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(26.dp))
                 .background(C.text.copy(alpha = if (C.dark) 0.10f else 0.07f))

@@ -13,6 +13,7 @@ import com.lume.launcher.ai.Gemini
 import com.lume.launcher.cloud.Cloud
 import com.lume.launcher.data.AppEntry
 import com.lume.launcher.data.Apps
+import com.lume.launcher.data.Chat
 import com.lume.launcher.data.ChatMessage
 import com.lume.launcher.data.Db
 import com.lume.launcher.data.Memory
@@ -48,6 +49,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var favorites by mutableStateOf(prefs.favorites)
         private set
     val messages = mutableStateListOf<ChatMessage>()
+    /** Cada conversa é um chat próprio, sobre um assunto. null = chat novo (ainda sem mensagens). */
+    var chats by mutableStateOf<List<Chat>>(emptyList())
+        private set
+    var chatId by mutableStateOf<Long?>(null)
+        private set
     var memories by mutableStateOf<List<Memory>>(emptyList())
         private set
     var thinking by mutableStateOf(false)
@@ -70,6 +76,15 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private val userKey get() = account ?: "local"
+
+    /** A engrenagem saiu da tela inicial: mostra uma dica até a pessoa abrir as configurações uma vez. */
+    var showSettingsHint by mutableStateOf(!prefs.settingsHintSeen)
+        private set
+
+    fun dismissSettingsHint() {
+        showSettingsHint = false
+        prefs.settingsHintSeen = true
+    }
 
     /** Nuvem ligada = entrou com Google e o APK tem o Firebase. */
     var cloudOn by mutableStateOf(false)
@@ -158,8 +173,9 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     private fun reloadUserData() {
         val user = userKey
         viewModelScope.launch {
-            val msgs = withContext(Dispatchers.IO) { db.messages(user) }
-            messages.clear(); messages.addAll(msgs)
+            chats = withContext(Dispatchers.IO) { db.chats(user) }
+            chatId = null
+            messages.clear()
             memories = loadMemories(user)
         }
     }
@@ -216,13 +232,48 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         prefs.favorites = favorites
     }
 
+    // ---------- Chats ----------
+    /** Começa um chat novo: a próxima mensagem vira um chat com o assunto dela. */
+    fun newChat() {
+        chatId = null
+        messages.clear()
+    }
+
+    fun openChat(id: Long) {
+        if (id == chatId) return
+        chatId = id
+        viewModelScope.launch {
+            val msgs = withContext(Dispatchers.IO) { db.messages(id) }
+            if (chatId == id) { messages.clear(); messages.addAll(msgs) }
+        }
+    }
+
+    fun deleteChat(id: Long) {
+        val user = userKey
+        if (id == chatId) newChat()
+        chats = chats.filter { it.id != id }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.deleteChat(id) }
+            chats = withContext(Dispatchers.IO) { db.chats(user) }
+        }
+    }
+
+    private suspend fun refreshChats() {
+        val user = userKey
+        chats = withContext(Dispatchers.IO) { db.chats(user) }
+    }
+
     // ---------- IA ----------
     fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty() || thinking) return
         val user = userKey
         viewModelScope.launch {
-            messages.add(withContext(Dispatchers.IO) { db.addMessage(user, "user", t) })
+            val isNew = chatId == null
+            val cid = chatId ?: withContext(Dispatchers.IO) { db.createChat(user, shortTitle(t)) }.id.also { chatId = it }
+            val mine = withContext(Dispatchers.IO) { db.addMessage(user, cid, "user", t) }
+            if (chatId == cid) messages.add(mine)
+            refreshChats()
             if (!aiReady) {
                 messages.add(ChatMessage(-1, "model", "A IA ainda não está ativada nesta versão. Atualize a Lume para a versão mais recente.", System.currentTimeMillis()))
                 return@launch
@@ -232,7 +283,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             streamingText = null
             try {
                 val history = messages.filter { it.id >= 0 }.takeLast(16)
-                val reply = Gemini.chat(apiKey, Gemini.MODEL, systemPrompt(), history) { partial ->
+                val reply = Gemini.chat(apiKey, Gemini.MODEL, systemPrompt(isNew), history) { partial ->
                     val visible = partial.substringBefore("[[").trim()
                     viewModelScope.launch { if (thinking) streamingText = visible }
                 }
@@ -247,7 +298,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 val results = withContext(Dispatchers.IO) {
                     actions.map { Actions.run(getApplication(), it, apps) }
                 }
-                var clean = reply.replace(MEMORY_TAG, "").replace(FORGET_TAG, "").replace(Actions.TAG, "").trim()
+                TITLE_TAG.find(reply)?.groupValues?.get(1)?.trim()?.trim('"', '.')?.takeIf { isNew && it.length in 2..60 }?.let { title ->
+                    withContext(Dispatchers.IO) { db.renameChat(cid, title) }
+                }
+                var clean = reply.replace(MEMORY_TAG, "").replace(FORGET_TAG, "").replace(Actions.TAG, "").replace(TITLE_TAG, "").trim()
                 val failed = results.mapNotNull { it.exceptionOrNull()?.message }
                 if (failed.isNotEmpty()) clean += "\n\n⚠️ " + failed.joinToString("\n⚠️ ")
                 if (clean.isEmpty()) clean = results.mapNotNull { it.getOrNull() }.joinToString("\n") { "✅ $it" }
@@ -257,17 +311,24 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                     .forEach { removeMemory(it) }
                 facts.forEach { (kind, fact) -> addMemory(user, fact, kind) }
                 if (facts.isNotEmpty() || forget.isNotEmpty()) memories = loadMemories(user)
-                messages.add(withContext(Dispatchers.IO) { db.addMessage(user, "model", clean) })
+                val answer = withContext(Dispatchers.IO) { db.addMessage(user, cid, "model", clean) }
+                if (chatId == cid) messages.add(answer)
             } catch (e: Exception) {
-                messages.add(ChatMessage(-1, "model", "⚠️ Não consegui responder: ${e.message}", System.currentTimeMillis()))
+                if (chatId == cid) messages.add(ChatMessage(-1, "model", "⚠️ Não consegui responder: ${e.message}", System.currentTimeMillis()))
             } finally {
                 thinking = false
                 streamingText = null
+                refreshChats()
             }
         }
     }
 
-    private fun systemPrompt(): String {
+    private fun shortTitle(t: String): String {
+        val one = t.replace(Regex("\\s+"), " ").trim()
+        return if (one.length <= 38) one else one.take(36).substringBeforeLast(" ").ifBlank { one.take(36) } + "…"
+    }
+
+    private fun systemPrompt(newChat: Boolean = false): String {
         val now = LocalDateTime.now()
             .format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale("pt", "BR")))
         val mem = if (memories.isEmpty()) "(nada ainda)"
@@ -305,17 +366,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Tipos: ${KINDS.joinToString(", ")}.
             Se um fato mudou ou o usuário pedir para esquecer, use [[esquecer: trecho do fato antigo]] (e lembre o novo, se houver).
             Não repita fatos que já estão na memória. Use a memória com naturalidade, sem ficar listando o que sabe.
+            ${if (newChat) "TÍTULO: esta é a primeira mensagem de um chat novo. Coloque também no FINAL uma linha [[titulo: assunto em 2 a 5 palavras]] que resuma o assunto deste chat." else "Este chat é sobre um assunto específico: mantenha o foco nele (a memória sobre o usuário vale para todos os chats)."}
             Essas linhas [[...]] são escondidas do usuário.
         """.trimIndent()
     }
 
     fun cancelAnswer() = Gemini.cancel()
-
-    fun clearChat() {
-        val user = userKey
-        viewModelScope.launch(Dispatchers.IO) { db.clearMessages(user) }
-        messages.clear()
-    }
 
     fun deleteMemory(m: Memory) {
         val user = userKey
@@ -382,6 +438,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private val MEMORY_TAG = Regex("""\[\[\s*lembrar\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val FORGET_TAG = Regex("""\[\[\s*esquecer\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val TITLE_TAG = Regex("""\[\[\s*t[ií]tulo\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val KINDS = listOf("perfil", "datas", "pessoas", "rotina", "gostos", "metas", "interesses", "saude", "geral")
     }
 }

@@ -3,6 +3,12 @@ package com.lume.launcher.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -74,6 +79,8 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
     Box(
         Modifier.fillMaxSize()
             .background(C.scrim)
+            // Dois toques em qualquer lugar vazio da tela abrem as configurações.
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { vm.screen = Screen.Settings }) }
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { drag = 0f },
@@ -84,13 +91,16 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
             .systemBarsPadding()
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { vm.screen = Screen.Settings }) {
-                    Icon(Icons.Default.Settings, "Configurações", tint = onWall.copy(alpha = 0.85f))
-                }
-            }
+            Spacer(Modifier.height(12.dp))
             UpdateBanner(vm)
+            AnimatedVisibility(vm.showSettingsHint, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Text(
+                    "Dica: toque duas vezes na tela para abrir as configurações",
+                    color = C.text, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(C.glass)
+                        .clickable { vm.dismissSettingsHint() }.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
 
             Spacer(Modifier.weight(0.35f))
 
@@ -120,7 +130,7 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
                     .background(C.glass)
                     .border(0.5.dp, C.glassBorder, RoundedCornerShape(26.dp))
-                    .clickable { vm.screen = Screen.Chat }
+                    .clickable { vm.newChat(); vm.screen = Screen.Chat }
                     .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
