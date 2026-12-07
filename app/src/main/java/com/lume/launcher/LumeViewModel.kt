@@ -289,6 +289,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun renameChat(id: Long, title: String) {
+        val t = title.trim().take(60).ifEmpty { return }
+        chats = chats.map { if (it.id == id) it.copy(title = t) else it }
+        viewModelScope.launch(Dispatchers.IO) { db.renameChat(id, t) }
+    }
+
     private suspend fun refreshChats() {
         val user = userKey
         chats = withContext(Dispatchers.IO) { db.chats(user) }
