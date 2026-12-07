@@ -1,0 +1,412 @@
+{
+ "version": 1,
+ "categories": [
+  "Ilustrados",
+  "Nomes de Deus (hebraico)",
+  "Versículos",
+  "English",
+  "Minimalistas"
+ ],
+ "wallpapers": [
+  {
+   "id": "jesus_vale",
+   "title": "Jesus no vale",
+   "subtitle": "Ao amanhecer",
+   "category": "Ilustrados",
+   "image": "img/jesus_vale.jpg",
+   "thumb": "thumb/jesus_vale.jpg"
+  },
+  {
+   "id": "jesus_bracos_abertos",
+   "title": "Braços abertos",
+   "subtitle": "Vinde a mim — Mateus 11.28",
+   "category": "Ilustrados",
+   "image": "img/jesus_bracos_abertos.jpg",
+   "thumb": "thumb/jesus_bracos_abertos.jpg"
+  },
+  {
+   "id": "bom_pastor",
+   "title": "O Bom Pastor",
+   "subtitle": "João 10.11",
+   "category": "Ilustrados",
+   "image": "img/bom_pastor.jpg",
+   "thumb": "thumb/bom_pastor.jpg"
+  },
+  {
+   "id": "jesus_e_criancas",
+   "title": "Jesus e as crianças",
+   "subtitle": "Marcos 10.14",
+   "category": "Ilustrados",
+   "image": "img/jesus_e_criancas.jpg",
+   "thumb": "thumb/jesus_e_criancas.jpg"
+  },
+  {
+   "id": "sobre_as_aguas",
+   "title": "Sobre as águas",
+   "subtitle": "Mateus 14.29",
+   "category": "Ilustrados",
+   "image": "img/sobre_as_aguas.jpg",
+   "thumb": "thumb/sobre_as_aguas.jpg"
+  },
+  {
+   "id": "cruz_monte",
+   "title": "A cruz no monte",
+   "subtitle": "Gálatas 6.14",
+   "category": "Ilustrados",
+   "image": "img/cruz_monte.jpg",
+   "thumb": "thumb/cruz_monte.jpg"
+  },
+  {
+   "id": "tres_cruzes",
+   "title": "Calvário",
+   "subtitle": "Lucas 23.33",
+   "category": "Ilustrados",
+   "image": "img/tres_cruzes.jpg",
+   "thumb": "thumb/tres_cruzes.jpg"
+  },
+  {
+   "id": "cruz_de_vidro",
+   "title": "Cruz de luz",
+   "subtitle": "Minimalista 3D",
+   "category": "Ilustrados",
+   "image": "img/cruz_de_vidro.jpg",
+   "thumb": "thumb/cruz_de_vidro.jpg"
+  },
+  {
+   "id": "tumulo_vazio",
+   "title": "O túmulo vazio",
+   "subtitle": "Ele ressuscitou — Mateus 28.6",
+   "category": "Ilustrados",
+   "image": "img/tumulo_vazio.jpg",
+   "thumb": "thumb/tumulo_vazio.jpg"
+  },
+  {
+   "id": "pomba_pentecostes",
+   "title": "Pentecostes",
+   "subtitle": "Atos 2.3-4",
+   "category": "Ilustrados",
+   "image": "img/pomba_pentecostes.jpg",
+   "thumb": "thumb/pomba_pentecostes.jpg"
+  },
+  {
+   "id": "leao_de_juda",
+   "title": "Leão de Judá",
+   "subtitle": "Apocalipse 5.5",
+   "category": "Ilustrados",
+   "image": "img/leao_de_juda.jpg",
+   "thumb": "thumb/leao_de_juda.jpg"
+  },
+  {
+   "id": "leao_e_cordeiro",
+   "title": "O leão e o cordeiro",
+   "subtitle": "Isaías 11.6",
+   "category": "Ilustrados",
+   "image": "img/leao_e_cordeiro.jpg",
+   "thumb": "thumb/leao_e_cordeiro.jpg"
+  },
+  {
+   "id": "maos_em_oracao",
+   "title": "Oração",
+   "subtitle": "Orai sem cessar — 1 Ts 5.17",
+   "category": "Ilustrados",
+   "image": "img/maos_em_oracao.jpg",
+   "thumb": "thumb/maos_em_oracao.jpg"
+  },
+  {
+   "id": "arco_iris_alianca",
+   "title": "A aliança",
+   "subtitle": "Gênesis 9.13",
+   "category": "Ilustrados",
+   "image": "img/arco_iris_alianca.jpg",
+   "thumb": "thumb/arco_iris_alianca.jpg"
+  },
+  {
+   "id": "jeova_jire",
+   "title": "Jeová Jiré",
+   "subtitle": "O Senhor proverá",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/jeova_jire.jpg",
+   "thumb": "thumb/jeova_jire.jpg"
+  },
+  {
+   "id": "jeova_nissi",
+   "title": "Jeová Nissi",
+   "subtitle": "O Senhor é a minha bandeira",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/jeova_nissi.jpg",
+   "thumb": "thumb/jeova_nissi.jpg"
+  },
+  {
+   "id": "jeova_shalom",
+   "title": "Jeová Shalom",
+   "subtitle": "O Senhor é paz",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/jeova_shalom.jpg",
+   "thumb": "thumb/jeova_shalom.jpg"
+  },
+  {
+   "id": "el_shaddai",
+   "title": "El Shaddai",
+   "subtitle": "Deus Todo-Poderoso",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/el_shaddai.jpg",
+   "thumb": "thumb/el_shaddai.jpg"
+  },
+  {
+   "id": "emanuel",
+   "title": "Emanuel",
+   "subtitle": "Deus conosco",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/emanuel.jpg",
+   "thumb": "thumb/emanuel.jpg"
+  },
+  {
+   "id": "yeshua",
+   "title": "Yeshua",
+   "subtitle": "Jesus — o Senhor salva",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/yeshua.jpg",
+   "thumb": "thumb/yeshua.jpg"
+  },
+  {
+   "id": "ebenezer",
+   "title": "Ebenézer",
+   "subtitle": "Até aqui nos ajudou o Senhor",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/ebenezer.jpg",
+   "thumb": "thumb/ebenezer.jpg"
+  },
+  {
+   "id": "el_roi",
+   "title": "El Roí",
+   "subtitle": "O Deus que me vê",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/el_roi.jpg",
+   "thumb": "thumb/el_roi.jpg"
+  },
+  {
+   "id": "jeova_rafa",
+   "title": "Jeová Rafá",
+   "subtitle": "O Senhor que te sara",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/jeova_rafa.jpg",
+   "thumb": "thumb/jeova_rafa.jpg"
+  },
+  {
+   "id": "jeova_rohi",
+   "title": "Jeová Rohi",
+   "subtitle": "O Senhor é o meu pastor",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/jeova_rohi.jpg",
+   "thumb": "thumb/jeova_rohi.jpg"
+  },
+  {
+   "id": "adonai",
+   "title": "Adonai",
+   "subtitle": "Senhor",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/adonai.jpg",
+   "thumb": "thumb/adonai.jpg"
+  },
+  {
+   "id": "aleluia_he",
+   "title": "Aleluia (hebraico)",
+   "subtitle": "Louvai ao Senhor",
+   "category": "Nomes de Deus (hebraico)",
+   "image": "img/aleluia_he.jpg",
+   "thumb": "thumb/aleluia_he.jpg"
+  },
+  {
+   "id": "deus_e_fiel",
+   "title": "Deus é fiel",
+   "subtitle": "Lamentações 3.23",
+   "category": "Versículos",
+   "image": "img/deus_e_fiel.jpg",
+   "thumb": "thumb/deus_e_fiel.jpg"
+  },
+  {
+   "id": "ate_aqui",
+   "title": "Até aqui",
+   "subtitle": "1 Samuel 7.12",
+   "category": "Versículos",
+   "image": "img/ate_aqui.jpg",
+   "thumb": "thumb/ate_aqui.jpg"
+  },
+  {
+   "id": "meu_pastor",
+   "title": "O Senhor é o meu pastor",
+   "subtitle": "Salmos 23",
+   "category": "Versículos",
+   "image": "img/meu_pastor.jpg",
+   "thumb": "thumb/meu_pastor.jpg"
+  },
+  {
+   "id": "tudo_posso",
+   "title": "Tudo posso",
+   "subtitle": "Filipenses 4.13",
+   "category": "Versículos",
+   "image": "img/tudo_posso.jpg",
+   "thumb": "thumb/tudo_posso.jpg"
+  },
+  {
+   "id": "gloria_a_deus",
+   "title": "Glória a Deus",
+   "subtitle": "Lucas 2.14",
+   "category": "Versículos",
+   "image": "img/gloria_a_deus.jpg",
+   "thumb": "thumb/gloria_a_deus.jpg"
+  },
+  {
+   "id": "maranata",
+   "title": "Maranata",
+   "subtitle": "Ora vem, Senhor Jesus",
+   "category": "Versículos",
+   "image": "img/maranata.jpg",
+   "thumb": "thumb/maranata.jpg"
+  },
+  {
+   "id": "jesus_e_o_senhor",
+   "title": "Jesus Cristo é o Senhor",
+   "subtitle": "Filipenses 2.11",
+   "category": "Versículos",
+   "image": "img/jesus_e_o_senhor.jpg",
+   "thumb": "thumb/jesus_e_o_senhor.jpg"
+  },
+  {
+   "id": "buscai_o_reino",
+   "title": "Buscai o Reino",
+   "subtitle": "Mateus 6.33",
+   "category": "Versículos",
+   "image": "img/buscai_o_reino.jpg",
+   "thumb": "thumb/buscai_o_reino.jpg"
+  },
+  {
+   "id": "cheios_do_espirito",
+   "title": "Enchei-vos do Espírito",
+   "subtitle": "Efésios 5.18",
+   "category": "Versículos",
+   "image": "img/cheios_do_espirito.jpg",
+   "thumb": "thumb/cheios_do_espirito.jpg"
+  },
+  {
+   "id": "ele_vive",
+   "title": "Ele vive",
+   "subtitle": "Mateus 28.6",
+   "category": "Versículos",
+   "image": "img/ele_vive.jpg",
+   "thumb": "thumb/ele_vive.jpg"
+  },
+  {
+   "id": "nao_temas",
+   "title": "Não temas",
+   "subtitle": "Isaías 41.10",
+   "category": "Versículos",
+   "image": "img/nao_temas.jpg",
+   "thumb": "thumb/nao_temas.jpg"
+  },
+  {
+   "id": "sede_fortes",
+   "title": "Esforça-te",
+   "subtitle": "Josué 1.9",
+   "category": "Versículos",
+   "image": "img/sede_fortes.jpg",
+   "thumb": "thumb/sede_fortes.jpg"
+  },
+  {
+   "id": "jesus_is_lord",
+   "title": "Jesus is Lord",
+   "subtitle": "Romans 10.9",
+   "category": "English",
+   "image": "img/jesus_is_lord.jpg",
+   "thumb": "thumb/jesus_is_lord.jpg"
+  },
+  {
+   "id": "be_still",
+   "title": "Be still",
+   "subtitle": "Psalm 46.10",
+   "category": "English",
+   "image": "img/be_still.jpg",
+   "thumb": "thumb/be_still.jpg"
+  },
+  {
+   "id": "saved_by_grace",
+   "title": "Saved by grace",
+   "subtitle": "Ephesians 2.8",
+   "category": "English",
+   "image": "img/saved_by_grace.jpg",
+   "thumb": "thumb/saved_by_grace.jpg"
+  },
+  {
+   "id": "faith_over_fear",
+   "title": "Faith over fear",
+   "subtitle": "2 Timothy 1.7",
+   "category": "English",
+   "image": "img/faith_over_fear.jpg",
+   "thumb": "thumb/faith_over_fear.jpg"
+  },
+  {
+   "id": "it_is_finished",
+   "title": "It is finished",
+   "subtitle": "John 19.30",
+   "category": "English",
+   "image": "img/it_is_finished.jpg",
+   "thumb": "thumb/it_is_finished.jpg"
+  },
+  {
+   "id": "he_is_risen",
+   "title": "He is risen",
+   "subtitle": "Matthew 28.6",
+   "category": "English",
+   "image": "img/he_is_risen.jpg",
+   "thumb": "thumb/he_is_risen.jpg"
+  },
+  {
+   "id": "hallelujah",
+   "title": "Hallelujah",
+   "subtitle": "Psalm 150",
+   "category": "English",
+   "image": "img/hallelujah.jpg",
+   "thumb": "thumb/hallelujah.jpg"
+  },
+  {
+   "id": "the_lord_is_my_shepherd",
+   "title": "The Lord is my shepherd",
+   "subtitle": "Psalm 23",
+   "category": "English",
+   "image": "img/the_lord_is_my_shepherd.jpg",
+   "thumb": "thumb/the_lord_is_my_shepherd.jpg"
+  },
+  {
+   "id": "cruz_ouro",
+   "title": "Cruz dourada",
+   "subtitle": "Minimalista",
+   "category": "Minimalistas",
+   "image": "img/cruz_ouro.jpg",
+   "thumb": "thumb/cruz_ouro.jpg"
+  },
+  {
+   "id": "cruz_aurora",
+   "title": "Cruz e luz",
+   "subtitle": "Minimalista",
+   "category": "Minimalistas",
+   "image": "img/cruz_aurora.jpg",
+   "thumb": "thumb/cruz_aurora.jpg"
+  },
+  {
+   "id": "graca",
+   "title": "Graça",
+   "subtitle": "Minimalista claro",
+   "category": "Minimalistas",
+   "image": "img/graca.jpg",
+   "thumb": "thumb/graca.jpg"
+  },
+  {
+   "id": "fe",
+   "title": "Fé",
+   "subtitle": "Minimalista escuro",
+   "category": "Minimalistas",
+   "image": "img/fe.jpg",
+   "thumb": "thumb/fe.jpg"
+  }
+ ]
+}

@@ -1,0 +1,182 @@
+{
+ "jeova_jire": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Jeová Jiré",
+  "subtitle": "O Senhor proverá"
+ },
+ "jeova_nissi": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Jeová Nissi",
+  "subtitle": "O Senhor é a minha bandeira"
+ },
+ "jeova_shalom": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Jeová Shalom",
+  "subtitle": "O Senhor é paz"
+ },
+ "el_shaddai": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "El Shaddai",
+  "subtitle": "Deus Todo-Poderoso"
+ },
+ "emanuel": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Emanuel",
+  "subtitle": "Deus conosco"
+ },
+ "yeshua": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Yeshua",
+  "subtitle": "Jesus — o Senhor salva"
+ },
+ "ebenezer": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Ebenézer",
+  "subtitle": "Até aqui nos ajudou o Senhor"
+ },
+ "el_roi": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "El Roí",
+  "subtitle": "O Deus que me vê"
+ },
+ "jeova_rafa": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Jeová Rafá",
+  "subtitle": "O Senhor que te sara"
+ },
+ "jeova_rohi": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Jeová Rohi",
+  "subtitle": "O Senhor é o meu pastor"
+ },
+ "adonai": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Adonai",
+  "subtitle": "Senhor"
+ },
+ "aleluia_he": {
+  "category": "Nomes de Deus (hebraico)",
+  "title": "Aleluia (hebraico)",
+  "subtitle": "Louvai ao Senhor"
+ },
+ "deus_e_fiel": {
+  "category": "Versículos",
+  "title": "Deus é fiel",
+  "subtitle": "Lamentações 3.23"
+ },
+ "ate_aqui": {
+  "category": "Versículos",
+  "title": "Até aqui",
+  "subtitle": "1 Samuel 7.12"
+ },
+ "meu_pastor": {
+  "category": "Versículos",
+  "title": "O Senhor é o meu pastor",
+  "subtitle": "Salmos 23"
+ },
+ "tudo_posso": {
+  "category": "Versículos",
+  "title": "Tudo posso",
+  "subtitle": "Filipenses 4.13"
+ },
+ "gloria_a_deus": {
+  "category": "Versículos",
+  "title": "Glória a Deus",
+  "subtitle": "Lucas 2.14"
+ },
+ "maranata": {
+  "category": "Versículos",
+  "title": "Maranata",
+  "subtitle": "Ora vem, Senhor Jesus"
+ },
+ "jesus_e_o_senhor": {
+  "category": "Versículos",
+  "title": "Jesus Cristo é o Senhor",
+  "subtitle": "Filipenses 2.11"
+ },
+ "buscai_o_reino": {
+  "category": "Versículos",
+  "title": "Buscai o Reino",
+  "subtitle": "Mateus 6.33"
+ },
+ "cheios_do_espirito": {
+  "category": "Versículos",
+  "title": "Enchei-vos do Espírito",
+  "subtitle": "Efésios 5.18"
+ },
+ "ele_vive": {
+  "category": "Versículos",
+  "title": "Ele vive",
+  "subtitle": "Mateus 28.6"
+ },
+ "nao_temas": {
+  "category": "Versículos",
+  "title": "Não temas",
+  "subtitle": "Isaías 41.10"
+ },
+ "sede_fortes": {
+  "category": "Versículos",
+  "title": "Esforça-te",
+  "subtitle": "Josué 1.9"
+ },
+ "jesus_is_lord": {
+  "category": "English",
+  "title": "Jesus is Lord",
+  "subtitle": "Romans 10.9"
+ },
+ "be_still": {
+  "category": "English",
+  "title": "Be still",
+  "subtitle": "Psalm 46.10"
+ },
+ "saved_by_grace": {
+  "category": "English",
+  "title": "Saved by grace",
+  "subtitle": "Ephesians 2.8"
+ },
+ "faith_over_fear": {
+  "category": "English",
+  "title": "Faith over fear",
+  "subtitle": "2 Timothy 1.7"
+ },
+ "it_is_finished": {
+  "category": "English",
+  "title": "It is finished",
+  "subtitle": "John 19.30"
+ },
+ "he_is_risen": {
+  "category": "English",
+  "title": "He is risen",
+  "subtitle": "Matthew 28.6"
+ },
+ "hallelujah": {
+  "category": "English",
+  "title": "Hallelujah",
+  "subtitle": "Psalm 150"
+ },
+ "the_lord_is_my_shepherd": {
+  "category": "English",
+  "title": "The Lord is my shepherd",
+  "subtitle": "Psalm 23"
+ },
+ "cruz_ouro": {
+  "category": "Minimalistas",
+  "title": "Cruz dourada",
+  "subtitle": "Minimalista"
+ },
+ "cruz_aurora": {
+  "category": "Minimalistas",
+  "title": "Cruz e luz",
+  "subtitle": "Minimalista"
+ },
+ "graca": {
+  "category": "Minimalistas",
+  "title": "Graça",
+  "subtitle": "Minimalista claro"
+ },
+ "fe": {
+  "category": "Minimalistas",
+  "title": "Fé",
+  "subtitle": "Minimalista escuro"
+ }
+}
