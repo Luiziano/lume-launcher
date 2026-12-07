@@ -30,7 +30,7 @@ object Actions {
         {"tipo":"abrir_app","nome":"WhatsApp"}
         {"tipo":"lanterna","ligar":true}
         {"tipo":"volume","nivel":50,"canal":"midia"}   (canal: midia, toque ou alarme; nivel de 0 a 100)
-        {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas: ${Wallpapers.names()})
+        {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas simples: ${Wallpapers.names()}; ou um id da biblioteca)
         {"tipo":"evento","titulo":"Dentista","inicio":"2026-12-10T14:00","fim":"2026-12-10T15:00","local":""}
         {"tipo":"ligar","numero":"11999999999"}
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
@@ -41,7 +41,7 @@ object Actions {
     val TAG = Regex("""\[\[\s*a[cç][aã]o\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /** Executa uma ação e devolve uma frase curta de resultado (ou erro). */
-    fun run(ctx: Context, json: String, apps: List<AppEntry>): Result<String> = runCatching {
+    fun run(ctx: Context, json: String, apps: List<AppEntry>, library: List<WallpaperLibrary.Item> = emptyList()): Result<String> = runCatching {
         val a = JSONObject(json.trim())
         when (val tipo = a.optString("tipo").lowercase()) {
             "alarme" -> alarm(ctx, a)
@@ -75,10 +75,19 @@ object Actions {
                 "Volume em $pct%"
             }
             "papel_de_parede" -> {
-                val w = Wallpapers.find(a.optString("tema")) ?: error("Não conheço o tema “${a.optString("tema")}”")
+                val tema = a.optString("tema")
                 val onde = a.optString("onde", "ambos")
-                Wallpapers.apply(ctx, w, home = onde != "bloqueio", lock = onde != "inicio")
-                "Papel de parede “${w.name}” aplicado" + when (onde) { "inicio" -> " na tela inicial"; "bloqueio" -> " na tela de bloqueio"; else -> "" }
+                val builtIn = Wallpapers.find(tema)
+                val lib = library.firstOrNull { it.id == tema } ?: if (builtIn == null) WallpaperLibrary.find(library, tema) else null
+                val name = if (lib != null) {
+                    kotlinx.coroutines.runBlocking { WallpaperLibrary.apply(ctx, lib, home = onde != "bloqueio", lock = onde != "inicio") }
+                    lib.title
+                } else {
+                    val w = builtIn ?: error("Não conheço o papel de parede “$tema”")
+                    Wallpapers.apply(ctx, w, home = onde != "bloqueio", lock = onde != "inicio")
+                    w.name
+                }
+                "Papel de parede “$name” aplicado" + when (onde) { "inicio" -> " na tela inicial"; "bloqueio" -> " na tela de bloqueio"; else -> "" }
             }
             "evento" -> {
                 val i = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)

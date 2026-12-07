@@ -87,6 +87,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("io.coil-kt:coil-compose:2.7.0") // miniaturas da biblioteca de papéis de parede
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     // Nuvem: login com Google + banco Firestore (o "cérebro" da Lume)
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))

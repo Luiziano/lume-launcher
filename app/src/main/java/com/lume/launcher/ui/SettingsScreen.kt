@@ -2,27 +2,48 @@ package com.lume.launcher.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,136 +51,331 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lume.launcher.BuildConfig
 import com.lume.launcher.LumeViewModel
 import com.lume.launcher.Screen
-import com.lume.launcher.agent.Wallpapers
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.size
+import com.lume.launcher.UpdateState
+import com.lume.launcher.data.Usage
+
+/** Páginas das configurações, como no app Ajustes do celular. */
+private enum class Page(val title: String) {
+    Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
+    Ai("Inteligência artificial"), Memory("Memória da Lume"), ScreenTime("Tempo de tela"), Updates("Atualizações"), About("Sobre a Lume"),
+}
 
 @Composable
 fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
+    var page by rememberSaveable { mutableStateOf(Page.Main) }
+    BackHandler(enabled = page != Page.Main) { page = Page.Main }
+
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val spec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1))
+            if (targetState != Page.Main)
+                (slideInHorizontally(spec) { it } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it / 4 } + fadeOut(tween(200)))
+            else
+                (slideInHorizontally(spec) { -it / 4 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { it } + fadeOut(tween(200)))
+        },
+        label = "settings"
+    ) { p ->
+        Column(Modifier.fillMaxSize().background(C.screen).systemBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { if (p == Page.Main) vm.screen = Screen.Home else page = Page.Main }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar")
+                }
+                if (p != Page.Main) Text(p.title, fontSize = 19.sp, color = C.text, fontWeight = FontWeight.Medium)
+            }
+            when (p) {
+                Page.Main -> MainPage(vm) { page = it }
+                Page.Account -> Scroll { AccountPage(vm, onPickAccount) }
+                Page.Wallpapers -> WallpaperLibraryScreen(vm)
+                Page.HomeScreen -> Scroll { HomePage() }
+                Page.Ai -> Scroll { AiPage(vm) }
+                Page.Memory -> Scroll { MemoryPage(vm) }
+                Page.ScreenTime -> Scroll { ScreenTimePage(vm) }
+                Page.Updates -> Scroll { UpdatesPage(vm) }
+                Page.About -> Scroll { AboutPage() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Scroll(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), content = {
+        content(); Spacer(Modifier.height(32.dp))
+    })
+}
+
+// ---------------- Página principal ----------------
+
+@Composable
+private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
     val ctx = LocalContext.current
-    val isDefault = remember {
-        ctx.packageManager.resolveActivity(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
-        )?.activityInfo?.packageName == ctx.packageName
-    }
-    fun open(i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    val isDefault = remember { isDefaultLauncher(ctx) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Text("Configurações", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp))
 
-    Column(Modifier.fillMaxSize().background(C.screen).systemBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.screen = Screen.Home }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
-            Text("Configurações", fontSize = 20.sp, color = C.text)
+        // Cartão do perfil.
+        val name = vm.firstName ?: "Você"
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.card).clickable { go(Page.Account) }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(Amber), contentAlignment = Alignment.Center) {
+                Text(name.take(1).uppercase(), color = Color(0xFF1A1300), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(name, color = C.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text(vm.account ?: "Entre com Google", color = C.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (vm.cloudOn) "☁️ Nuvem ligada" else "Nuvem desligada", color = if (vm.cloudOn) Success else C.muted, fontSize = 12.sp)
+            }
+            Chevron()
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
 
-            if (!isDefault) Section("Tela inicial") {
-                Text("A Lume ainda não é a sua tela inicial padrão.", color = C.text.copy(alpha = 0.7f))
-                Button(onClick = { open(Intent(Settings.ACTION_HOME_SETTINGS)) }) { Text("Definir como tela inicial") }
+        if (!isDefault) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Amber.copy(alpha = 0.16f))
+                    .clickable { open(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("A Lume ainda não é a sua tela inicial. Toque para definir.", color = C.text, modifier = Modifier.weight(1f))
+                Chevron()
             }
-
-            Section("Conta e nuvem") {
-                Text(vm.account ?: "Usando sem conta", color = C.text)
-                Text(
-                    when {
-                        vm.cloudOn -> "☁️ Nuvem ligada: a memória da Lume fica salva na sua conta e vai com você para outro celular."
-                        vm.cloudAvailable -> "Entre com Google para ligar a nuvem (o cérebro da Lume)."
-                        else -> "Memória salva só neste celular."
-                    },
-                    color = C.text.copy(alpha = 0.6f), fontSize = 13.sp
-                )
-                Row {
-                    OutlinedButton(onClick = onPickAccount, enabled = !vm.signingIn) {
-                        Text(when { vm.signingIn -> "Entrando…"; vm.account == null || (vm.cloudAvailable && !vm.cloudOn) -> "Entrar com Google"; else -> "Trocar conta" })
-                    }
-                    if (vm.account != null) TextButton(onClick = vm::logout) { Text("Sair") }
-                }
-            }
-
-            Section("Papel de parede") {
-                Text("Toque num tema. Você também pode pedir no chat: “coloca o papel de parede oceano na tela de bloqueio”.",
-                    color = C.text.copy(alpha = 0.6f), fontSize = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                WallpaperPicker(vm)
-            }
-
-            Section("Inteligência artificial") {
-                Text(
-                    if (vm.aiReady) "✓ IA Gemini já incluída na Lume. Nada para configurar."
-                    else "A IA não está ativada nesta versão. Verifique se há atualização.",
-                    color = if (vm.aiReady) C.text else Amber
-                )
-            }
-
-            Section("O que a Lume lembra sobre você") {
-                if (vm.memories.isEmpty()) Text("Nada ainda. Conte coisas sobre você no chat.", color = C.text.copy(alpha = 0.6f))
-                vm.memories.forEach { m ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("• ${m.text}", color = C.text, modifier = Modifier.weight(1f))
-                        if (m.kind != "geral") Text(m.kind, color = C.text.copy(alpha = 0.4f), fontSize = 12.sp)
-                        IconButton(onClick = { vm.deleteMemory(m) }) { Icon(Icons.Default.Close, "Apagar", tint = C.text.copy(alpha = 0.5f)) }
-                    }
-                }
-            }
-
-            Section("Atualizações") {
-                Text("Versão instalada: ${BuildConfig.VERSION_NAME}", color = C.text)
-                Button(onClick = { vm.checkUpdate(manual = true) }, enabled = !vm.checkingUpdate) {
-                    Text(if (vm.checkingUpdate) "Verificando…" else "Verificar atualizações")
-                }
-            }
-            Spacer(Modifier.height(32.dp))
         }
+
+        Group("Personalização") {
+            Item(IconImage, Color(0xFF8E5CF7), "Papel de parede", "Biblioteca de papéis de parede") { go(Page.Wallpapers) }
+            Item(Icons.Default.Home, Color(0xFF2F80ED), "Tela inicial", if (isDefault) "A Lume é a sua tela inicial" else "Não é a tela padrão") { go(Page.HomeScreen) }
+        }
+        Group("Lume") {
+            Item(IconSparkles, Amber, "Inteligência artificial", if (vm.aiReady) "Ativada" else "Desativada") { go(Page.Ai) }
+            Item(IconBulb, Color(0xFFFF4F8B), "Memória da Lume", "${vm.memories.size} coisas sobre você") { go(Page.Memory) }
+        }
+        Group("Sistema") {
+            Item(IconTimer, Success, "Tempo de tela", vm.usage?.let { "Hoje: " + Usage.format(it.today) } ?: "Ver uso do celular") { go(Page.ScreenTime) }
+            Item(
+                Icons.Default.Refresh, Color(0xFF6B7280), "Atualizações",
+                if (vm.update is UpdateState.Available) "Nova versão disponível" else "Versão ${BuildConfig.VERSION_NAME}",
+                badge = vm.update is UpdateState.Available
+            ) { go(Page.Updates) }
+            Item(Icons.Default.Info, Color(0xFF14B8A6), "Sobre a Lume", null) { go(Page.About) }
+        }
+        Spacer(Modifier.height(32.dp))
     }
 }
 
 @Composable
-private fun WallpaperPicker(vm: LumeViewModel) {
-    var chosen by remember { mutableStateOf<Wallpapers.Theme?>(null) }
-    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-        items(Wallpapers.all.size) { i ->
-            val t = Wallpapers.all[i]
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.size(width = 64.dp, height = 112.dp).clip(RoundedCornerShape(14.dp))
-                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(t.top), Color(t.bottom), Color(t.glow).copy(alpha = 0.8f))))
-                        .then(if (chosen == t) Modifier.border(2.dp, Amber, RoundedCornerShape(14.dp)) else Modifier)
-                        .clickable { chosen = t }
-                )
-                Text(t.name, color = C.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
-    chosen?.let { t ->
-        Spacer(Modifier.height(8.dp))
-        Row {
-            TextButton(onClick = { vm.applyWallpaper(t, home = true, lock = true); chosen = null }) { Text("As duas telas") }
-            TextButton(onClick = { vm.applyWallpaper(t, home = true, lock = false); chosen = null }) { Text("Início") }
-            TextButton(onClick = { vm.applyWallpaper(t, home = false, lock = true); chosen = null }) { Text("Bloqueio") }
-        }
-    }
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(title.uppercase(), color = C.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.card), content = content)
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(18.dp))
-            .background(C.card).padding(16.dp)
+private fun Item(icon: ImageVector, color: Color, title: String, subtitle: String?, badge: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, color = C.accentText, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(8.dp))
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(color), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(title, color = C.text, fontSize = 16.sp)
+            if (subtitle != null) Text(subtitle, color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (badge) Box(Modifier.size(10.dp).clip(CircleShape).background(Warn))
+        Chevron()
+    }
+}
+
+@Composable
+private fun Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = C.muted)
+
+@Composable
+private fun Card(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(20.dp)).background(C.card).padding(16.dp)) {
+        if (title != null) { Text(title, color = C.accentText, fontWeight = FontWeight.Medium); Spacer(Modifier.height(8.dp)) }
         content()
     }
 }
+
+@Composable
+private fun Note(text: String) = Text(text, color = C.muted, fontSize = 13.sp, lineHeight = 18.sp)
+
+// ---------------- Subpáginas ----------------
+
+@Composable
+private fun AccountPage(vm: LumeViewModel, onPickAccount: () -> Unit) {
+    Card("Conta") {
+        Text(vm.account ?: "Usando sem conta", color = C.text, fontSize = 16.sp)
+        Spacer(Modifier.height(4.dp))
+        Note(
+            when {
+                vm.cloudOn -> "☁️ Nuvem ligada: a memória da Lume fica salva na sua conta Google e vai com você para outro celular."
+                vm.cloudAvailable -> "Entre com Google para ligar a nuvem, o cérebro da Lume."
+                else -> "A memória fica salva só neste celular."
+            }
+        )
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Button(onClick = onPickAccount, enabled = !vm.signingIn) {
+                Text(when { vm.signingIn -> "Entrando…"; vm.account == null || (vm.cloudAvailable && !vm.cloudOn) -> "Entrar com Google"; else -> "Trocar conta" })
+            }
+            if (vm.account != null) TextButton(onClick = vm::logout) { Text("Sair") }
+        }
+    }
+}
+
+@Composable
+private fun HomePage() {
+    val ctx = LocalContext.current
+    val isDefault = remember { isDefaultLauncher(ctx) }
+    Card("Tela inicial padrão") {
+        Text(if (isDefault) "✓ A Lume é a sua tela inicial." else "A Lume ainda não é a sua tela inicial padrão.", color = C.text)
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = { open(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }) { Text(if (isDefault) "Trocar tela inicial" else "Definir como tela inicial") }
+    }
+    Card("Gestos") {
+        Gesture("Deslizar para cima", "Abre os apps")
+        Gesture("Tocar duas vezes", "Abre estas configurações")
+        Gesture("Tocar em “Pergunte à Lume”", "Começa um chat novo")
+        Gesture("Segurar um app", "Informações ou desinstalar")
+    }
+}
+
+@Composable
+private fun Gesture(what: String, does: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(what, color = C.text, modifier = Modifier.weight(1f))
+        Text(does, color = C.muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun AiPage(vm: LumeViewModel) {
+    Card("Gemini") {
+        Text(
+            if (vm.aiReady) "✓ A IA já vem pronta na Lume. Nada para configurar." else "A IA não está ativada nesta versão. Verifique se há atualização.",
+            color = if (vm.aiReady) C.text else Amber
+        )
+    }
+    Card("O que você pode pedir") {
+        listOf(
+            "“Me acorda amanhã às 6h30”", "“Timer de 10 minutos”", "“Abre o WhatsApp”", "“Liga a lanterna”",
+            "“Coloca um papel de parede cristão na tela de bloqueio”", "“Marca dentista sexta às 14h”", "“Lembra que meu aniversário é 12 de março”",
+        ).forEach { Text("• $it", color = C.text, modifier = Modifier.padding(vertical = 3.dp)) }
+    }
+    Card("Chats") { Note("Cada assunto vira um chat separado. Você pode voltar nele ou apagar quando quiser, pelo botão ☰ dentro do chat.") }
+}
+
+@Composable
+private fun MemoryPage(vm: LumeViewModel) {
+    Note(if (vm.cloudOn) "Guardado na nuvem, na sua conta Google." else "Guardado só neste celular. Entre com Google para levar para a nuvem.")
+    Spacer(Modifier.height(6.dp))
+    if (vm.memories.isEmpty()) Card { Note("Nada ainda. Conte coisas sobre você no chat e a Lume vai aprendendo.") }
+    vm.memories.groupBy { it.kind }.forEach { (kind, list) ->
+        Card(kind.replaceFirstChar { it.uppercase() }) {
+            list.forEachIndexed { i, m ->
+                if (i > 0) HorizontalDivider(color = C.text.copy(alpha = 0.06f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.text, color = C.text, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                    IconButton(onClick = { vm.deleteMemory(m) }) { Icon(Icons.Default.Close, "Apagar", tint = C.text.copy(alpha = 0.45f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenTimePage(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    val s = vm.usage
+    if (!vm.hasUsageAccess || s == null) Card("Permissão") {
+        Note("Permita o acesso ao uso para ver quanto tempo você passa no celular. Os dados ficam só no aparelho.")
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = { Usage.openSettings(ctx) }) { Text("Permitir acesso") }
+    } else {
+        Card {
+            Row(Modifier.fillMaxWidth()) {
+                listOf("Hoje" to s.today, "Ontem" to s.yesterday, "Semana" to s.week).forEach { (l, v) ->
+                    Column(Modifier.weight(1f)) {
+                        Text(Usage.format(v), color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text(l, color = C.muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        if (s.top.isNotEmpty()) Card("Mais usados hoje") {
+            s.top.forEach { (label, ms) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(label, color = C.text, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(Usage.format(ms), color = C.muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdatesPage(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    Card("Versão instalada") {
+        Text(BuildConfig.VERSION_NAME, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        when (val u = vm.update) {
+            is UpdateState.Available -> Button(onClick = { vm.startUpdate(ctx) }) { Text("Instalar versão ${u.release.version}") }
+            is UpdateState.Downloading -> Text("Baixando… ${(u.progress * 100).toInt()}%", color = C.text)
+            UpdateState.Idle -> OutlinedButton(onClick = { vm.checkUpdate(manual = true) }, enabled = !vm.checkingUpdate) {
+                Text(if (vm.checkingUpdate) "Verificando…" else "Verificar atualizações")
+            }
+        }
+    }
+    Note("As atualizações instalam por cima, sem perder nada.")
+}
+
+@Composable
+private fun AboutPage() {
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Amber))
+            Column(Modifier.padding(start = 14.dp)) {
+                Text("Lume", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text("Seu dia, mais leve. · versão ${BuildConfig.VERSION_NAME}", color = C.muted, fontSize = 13.sp)
+            }
+        }
+    }
+    Card { Note("Tela inicial com assistente de IA, chats, memória na nuvem e biblioteca de papéis de parede.") }
+}
+
+// ---------------- Utilidades ----------------
+
+private fun isDefaultLauncher(ctx: android.content.Context) =
+    ctx.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName == ctx.packageName
+
+private fun open(ctx: android.content.Context, i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+private fun svgIcon(name: String, d: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(d).toNodes(), fill = SolidColor(Color.White)).build()
+
+val IconImage by lazy { svgIcon("image", "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z") }
+private val IconSparkles by lazy { svgIcon("sparkles", "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9zM11.5,9.5L9,4 6.5,9.5 1,12l5.5,2.5L9,20l2.5,-5.5L17,12l-5.5,-2.5zM19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z") }
+private val IconBulb by lazy { svgIcon("bulb", "M9,21c0,0.55 0.45,1 1,1h4c0.55,0 1,-0.45 1,-1v-1H9v1zM12,2C8.14,2 5,5.14 5,9c0,2.38 1.19,4.47 3,5.74V17c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1v-2.26c1.81,-1.27 3,-3.36 3,-5.74 0,-3.86 -3.14,-7 -7,-7z") }
+private val IconTimer by lazy { svgIcon("timer", "M15,1H9v2h6V1zM11,14h2V8h-2v6zM19.03,7.39l1.42,-1.42c-0.43,-0.51 -0.9,-0.99 -1.41,-1.41l-1.42,1.42C16.07,4.74 14.12,4 12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9 9,-4.03 9,-9c0,-2.12 -0.74,-4.07 -1.97,-5.61zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z") }

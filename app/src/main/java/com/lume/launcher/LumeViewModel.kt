@@ -75,6 +75,14 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var usage by mutableStateOf<UsageSummary?>(null)
         private set
 
+    // Biblioteca de papéis de parede (declarada antes do init, que já começa a carregar).
+    var library by mutableStateOf<com.lume.launcher.agent.WallpaperLibrary.Catalog?>(null)
+        private set
+    var libraryError by mutableStateOf<String?>(null)
+        private set
+    var applyingWallpaper by mutableStateOf<String?>(null)
+        private set
+
     private val userKey get() = account ?: "local"
 
     /** A engrenagem saiu da tela inicial: mostra uma dica até a pessoa abrir as configurações uma vez. */
@@ -111,6 +119,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Cloud.email?.let { if (it != account) { prefs.accountEmail = it; account = it } }
         }
         reloadUserData()
+        loadLibrary()
     }
 
     // ---------- Conta ----------
@@ -192,6 +201,28 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun removeMemory(m: Memory) {
         if (cloudOn && m.id.toLongOrNull() == null) runCatching { Cloud.deleteMemory(m.id) }
         else withContext(Dispatchers.IO) { db.deleteMemory(m.id) }
+    }
+
+    // ---------- Biblioteca de papéis de parede ----------
+
+    fun loadLibrary() {
+        viewModelScope.launch {
+            libraryError = null
+            runCatching { com.lume.launcher.agent.WallpaperLibrary.load(getApplication()) }
+                .onSuccess { library = it }
+                .onFailure { if (library == null) libraryError = "Sem internet para carregar a biblioteca." }
+        }
+    }
+
+    fun applyLibraryWallpaper(item: com.lume.launcher.agent.WallpaperLibrary.Item, home: Boolean, lock: Boolean) {
+        if (applyingWallpaper != null) return
+        applyingWallpaper = item.id
+        viewModelScope.launch {
+            toast = runCatching { com.lume.launcher.agent.WallpaperLibrary.apply(getApplication(), item, home, lock) }
+                .fold({ "“${item.title}” aplicado" + when { home && lock -> ""; home -> " na tela inicial"; else -> " na tela de bloqueio" } },
+                    { "Não deu para trocar: ${it.message}" })
+            applyingWallpaper = null
+        }
     }
 
     fun applyWallpaper(t: com.lume.launcher.agent.Wallpapers.Theme, home: Boolean, lock: Boolean) {
@@ -296,7 +327,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 // 2) Ações no celular.
                 val actions = Actions.TAG.findAll(reply).map { it.groupValues[1] }.toList()
                 val results = withContext(Dispatchers.IO) {
-                    actions.map { Actions.run(getApplication(), it, apps) }
+                    actions.map { Actions.run(getApplication(), it, apps, library?.items.orEmpty()) }
                 }
                 TITLE_TAG.find(reply)?.groupValues?.get(1)?.trim()?.trim('"', '.')?.takeIf { isNew && it.length in 2..60 }?.let { title ->
                     withContext(Dispatchers.IO) { db.renameChat(cid, title) }
@@ -358,6 +389,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Se faltar algo essencial (ex.: a hora do alarme), pergunte antes. Para horários relativos ("daqui a 20 minutos")
             calcule a partir de agora. Se pedirem algo fora da lista, explique que ainda não consegue fazer isso.
             ${Actions.CATALOG.replace("\n", "\n            ")}
+
+            Papéis de parede da biblioteca (use o id no campo "tema"): ${library?.items?.joinToString { "${it.id} (${it.title}${if (it.subtitle.isNotBlank()) " – " + it.subtitle else ""})" } ?: "(carregando)"}
 
             MEMÓRIA: você aprende sobre o usuário a cada conversa. Quando ele contar algo duradouro ou útil para o futuro
             (nome, apelido, aniversário e datas importantes, família, amigos e pets, onde mora, trabalho/estudo, rotina,
