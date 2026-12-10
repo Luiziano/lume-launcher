@@ -48,18 +48,31 @@ object Hotword {
      * Decide se a frase foi mesmo "Lume": a palavra com confiança alta, sozinha
      * (ou ao lado de ruído / outro "Lume"), nunca grudada em outra palavra da lista.
      */
-    fun isWake(words: List<Pair<String, Double>>, double: Boolean): Boolean {
+    fun isWake(words: List<Pair<String, Double>>, double: Boolean, sensitivity: Int = 1): Boolean {
         val ok = setOf("[unk]", "lume")
+        val minConf = when (sensitivity) { 0 -> 0.78; 2 -> 0.5; else -> 0.6 }
         for (i in words.indices) {
             val (w, conf) = words[i]
-            if (w != "lume" || conf < 0.78) continue
+            if (w != "lume" || conf < minConf) continue
             val prev = words.getOrNull(i - 1)?.first; val next = words.getOrNull(i + 1)?.first
-            if ((prev != null && prev !in ok) || (next != null && next !in ok)) continue
+            // Baixa: nada grudado. Normal/alta: só barra o que forma outra palavra ("uma lume" = lumeira, "lúmen"…).
+            if (sensitivity == 0 && ((prev != null && prev !in ok) || (next != null && next !in ok))) continue
+            if (sensitivity > 0 && (prev in setOf("uma", "legume", "lúmen") || next in setOf("uma", "nome"))) continue
             if (!double) return true
             val other = words.getOrNull(i + 1)
             if (other != null && other.first == "lume" && other.second >= 0.6) return true
         }
         return false
+    }
+
+    /** Palpite parcial (acorda na hora, sem esperar a frase acabar). */
+    fun isPartialWake(text: String, double: Boolean, sensitivity: Int): Boolean {
+        if (sensitivity == 0) return false
+        val w = text.split(' ').filter { it.isNotBlank() }
+        val n = w.count { it == "lume" }
+        if (n == 0 || (double && n < 2)) return false
+        if (sensitivity == 2) return w.getOrNull(w.indexOf("lume") - 1) !in setOf("uma", "legume", "lúmen")
+        return w.size <= 3 && w.all { it == "lume" || it == "[unk]" }
     }
 
     const val GRAMMAR = """["lume", "volume", "costume", "perfume", "legume", "lúmen", "fome", "nome", "uma", "ciúme", "lumeira", "cardume", "queixume", "leme", "[unk]"]"""
@@ -144,10 +157,72 @@ object Hotword {
     }
 }
 
+/**
+ * Lê o microfone direto (em vez do SpeechService do Vosk) para poder ajustar o volume:
+ * no modo "reconhecimento de voz" muitos celulares mandam o áudio baixo e sem ganho,
+ * e o "Lume" dito a um metro de distância se perdia. Aqui entra um ganho automático
+ * (mais a redução de ruído do próprio celular, se houver).
+ */
+class MicLoop(
+    private val rec: Recognizer,
+    private val onPartial: (String) -> Unit,
+    private val onResult: (String) -> Unit,
+    private val onError: () -> Unit,
+) {
+    @Volatile private var running = false
+    private var thread: Thread? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    @android.annotation.SuppressLint("MissingPermission")
+    fun start() {
+        running = true
+        thread = Thread {
+            val rate = 16000
+            val min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            val ar = runCatching {
+                android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
+                    android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 3200) * 2)
+            }.getOrNull()
+            if (ar == null || ar.state != android.media.AudioRecord.STATE_INITIALIZED) { ar?.release(); main.post(onError); return@Thread }
+            val ns = runCatching { if (android.media.audiofx.NoiseSuppressor.isAvailable()) android.media.audiofx.NoiseSuppressor.create(ar.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+            val agcFx = runCatching { if (android.media.audiofx.AutomaticGainControl.isAvailable()) android.media.audiofx.AutomaticGainControl.create(ar.audioSessionId)?.apply { enabled = true } else null }.getOrNull()
+            val buf = ShortArray(1600) // 0,1 s
+            var gain = 1.0; var noise = 200.0
+            try {
+                ar.startRecording()
+                while (running) {
+                    val n = ar.read(buf, 0, buf.size)
+                    if (n <= 0) { if (n < 0) { main.post(onError); break } else continue }
+                    // Ganho automático: sobe a voz até ~4000 de nível, sem inflar o chiado do silêncio.
+                    var sum = 0.0
+                    for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
+                    val rms = kotlin.math.sqrt(sum / n) + 1e-6
+                    noise = if (rms < noise * 3) minOf(noise * 1.01 + 1, rms) else noise * 1.002
+                    if (rms > noise * 2) gain = 0.9 * gain + 0.1 * minOf(12.0, 4000.0 / rms)
+                    if (gain != 1.0) for (i in 0 until n) buf[i] = (buf[i] * gain).coerceIn(-32768.0, 32767.0).toInt().toShort()
+                    if (rec.acceptWaveForm(buf, n)) { val r = rec.result; main.post { onResult(r) } }
+                    else { val p = rec.partialResult; main.post { onPartial(p) } }
+                }
+            } catch (e: Exception) { main.post(onError) }
+            finally {
+                runCatching { ar.stop() }; ar.release(); ns?.release(); agcFx?.release()
+                runCatching { rec.close() }
+            }
+        }.apply { name = "lume-hotword"; start() }
+    }
+
+    /** Para e espera soltar o microfone (o ditado vai precisar dele logo em seguida). */
+    fun stop() {
+        running = false
+        runCatching { thread?.join(600) }
+        thread = null
+    }
+}
+
 class HotwordService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var model: Model? = null
-    private var speech: SpeechService? = null
+    private var speech: MicLoop? = null
     private var screenOn = true
     private var otherRecording = false
     private var lastTrigger = 0L
@@ -222,22 +297,21 @@ class HotwordService : Service() {
         val m = model ?: return
         runCatching {
             val rec = Recognizer(m, 16000f, Hotword.GRAMMAR).apply { setWords(true) }
-            speech = SpeechService(rec, 16000f).also { it.startListening(listener) }
+            speech = MicLoop(rec, onPartial = { checkPartial(it) }, onResult = { check(it) }, onError = {
+                stopListening(); main.postDelayed({ refresh() }, 2000)
+            }).also { it.start() }
         }.onFailure { speech = null }
     }
 
     private fun stopListening() {
-        speech?.let { runCatching { it.stop(); it.shutdown() } }
+        speech?.stop()
         speech = null
     }
 
-    private val listener = object : RecognitionListener {
-        // Só frases completas (com a confiança de cada palavra); os palpites parciais acordavam à toa.
-        override fun onPartialResult(hypothesis: String?) {}
-        override fun onResult(hypothesis: String?) = check(hypothesis)
-        override fun onFinalResult(hypothesis: String?) = check(hypothesis)
-        override fun onError(exception: Exception?) { stopListening(); main.postDelayed({ refresh() }, 2000) }
-        override fun onTimeout() { stopListening(); refresh() }
+    private fun checkPartial(json: String?) {
+        val text = runCatching { JSONObject(json ?: return).optString("partial") }.getOrNull() ?: return
+        val p = Prefs(this)
+        if (Hotword.isPartialWake(text, p.hotwordDouble, p.hotwordSensitivity)) wake()
     }
 
     private fun check(json: String?) {
@@ -245,7 +319,12 @@ class HotwordService : Service() {
             val arr = JSONObject(json ?: return).optJSONArray("result") ?: return
             (0 until arr.length()).map { arr.getJSONObject(it).let { w -> w.optString("word") to w.optDouble("conf") } }
         }.getOrNull() ?: return
-        if (!Hotword.isWake(words, Prefs(this).hotwordDouble)) return
+        val p = Prefs(this)
+        if (!Hotword.isWake(words, p.hotwordDouble, p.hotwordSensitivity)) return
+        wake()
+    }
+
+    private fun wake() {
         val now = System.currentTimeMillis()
         if (now - lastTrigger < 3000) return
         lastTrigger = now

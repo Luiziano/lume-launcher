@@ -120,12 +120,18 @@ class AssistActivity : ComponentActivity() {
             snapshotFlow { vm.toast }.collect { t -> if (t != null) { Toast.makeText(this@AssistActivity, t, Toast.LENGTH_LONG).show(); vm.toast = null } }
         }
         if (savedInstanceState == null) listen()
+        if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) main.postDelayed(closeIfSilent, 9_000)
+    }
+
+    /** Chamada pelo "Lume" mas ninguém pediu nada: fecha sozinha em vez de ficar aberta ouvindo. */
+    private val closeIfSilent = Runnable {
+        if (!vm.thinking && draft.isBlank() && dictation.partial.isBlank() && vm.messages.none { it.role == "user" && System.currentTimeMillis() - it.createdAt < 15_000 }) finish()
     }
 
     /** Chamou a Lume de novo com a janela aberta: volta a ouvir. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) handsFree = true
+        if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) { handsFree = true; main.removeCallbacks(closeIfSilent); main.postDelayed(closeIfSilent, 9_000) }
         if (!vm.thinking) listen()
     }
 

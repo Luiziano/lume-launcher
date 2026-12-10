@@ -100,4 +100,9 @@ class Prefs(context: Context) {
     var allowedApps: Set<String>
         get() = sp.getStringSet("allowed_apps", null) ?: setOf("com.whatsapp", "com.whatsapp.w4b")
         set(v) = sp.edit().putStringSet("allowed_apps", v).apply()
+
+    /** Sensibilidade do "Lume": 0 = baixa (quase nunca ativa sozinha), 1 = normal, 2 = alta (acorda mais fácil). */
+    var hotwordSensitivity: Int
+        get() = sp.getInt("hotword_sensitivity", 1)
+        set(v) = sp.edit().putInt("hotword_sensitivity", v.coerceIn(0, 2)).apply()
 }

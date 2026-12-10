@@ -495,6 +495,25 @@ private fun HotwordCard(vm: LumeViewModel) {
             Spacer(Modifier.height(10.dp))
             Step("Microfone", mic, "Permitir") { micAsk.launch(android.Manifest.permission.RECORD_AUDIO) }
             Step("Aparecer sobre outros apps", overlay, "Permitir") { com.lume.launcher.voice.Hotword.openOverlaySettings(ctx) }
+            var sens by remember { mutableStateOf(prefs.hotwordSensitivity) }
+            Spacer(Modifier.height(8.dp))
+            Text("Sensibilidade", color = C.text, fontSize = 15.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Baixa", 1 to "Normal", 2 to "Alta").forEach { (k, l) ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(if (sens == k) Amber else C.text.copy(alpha = 0.07f))
+                            .clickable { sens = k; prefs.hotwordSensitivity = k; com.lume.launcher.voice.HotwordService.instance?.refresh() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) { Text(l, color = if (sens == k) Color(0xFF1A1300) else C.text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Note(when (sens) {
+                0 -> "Baixa: só acorda com “Lume” bem claro e sozinho. Quase nunca ativa à toa, mas às vezes não ouve."
+                2 -> "Alta: acorda até de longe ou com a voz baixa. Pode ativar à toa de vez em quando."
+                else -> "Normal: acorda na hora em que ouve “Lume”, com a voz um pouco baixa também."
+            })
             var screenOff by remember { mutableStateOf(prefs.hotwordScreenOff) }
             var double by remember { mutableStateOf(prefs.hotwordDouble) }
             Spacer(Modifier.height(8.dp))

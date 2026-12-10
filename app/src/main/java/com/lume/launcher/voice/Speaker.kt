@@ -76,7 +76,8 @@ class Speaker(private val ctx: Context, private val scope: CoroutineScope) {
         if (prefs.voiceEngine == "natural" && key.isNotBlank() && !naturalFailed) {
             preparing = true
             job = scope.launch {
-                val audio = runCatching { Gemini.speech(key, text.take(1200), prefs.naturalVoice) }.getOrNull()
+                // Se a voz natural demorar, fala com a voz do celular para não deixar você esperando.
+                val audio = kotlinx.coroutines.withTimeoutOrNull(7_000) { runCatching { Gemini.speech(key, text.take(1200), prefs.naturalVoice) }.getOrNull() }
                 preparing = false
                 if (!speaking) return@launch
                 if (audio == null) { naturalFailed = true; speakAndroid(text) } else play(audio)
