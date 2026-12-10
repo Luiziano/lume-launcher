@@ -22,14 +22,6 @@ class MainActivity : ComponentActivity() {
         r.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.let(vm::onAccountChosen)
     }
 
-    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
-            if (vm.screen != Screen.Chat) vm.newChat()
-            vm.screen = Screen.Chat
-            vm.send(it)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -52,6 +44,7 @@ class MainActivity : ComponentActivity() {
         vm.loadRoutines()
         vm.bindReminderUpdates()
         vm.autoBackup()
+        com.lume.launcher.voice.Hotword.sync(this)
     }
 
     /** Veio de fora: aviso da rotina, janela de voz ("continuar no chat") ou a IA abrindo a Limpeza. */
@@ -86,12 +79,6 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "Não foi possível abrir as contas do celular", Toast.LENGTH_LONG).show() }
     }
 
-    private fun startVoice() {
-        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com a Lume")
-        runCatching { speech.launch(i) }
-            .onFailure { Toast.makeText(this, "Reconhecimento de voz indisponível", Toast.LENGTH_LONG).show() }
-    }
+    /** Microfone da tela inicial: abre a janela de voz da Lume (ditado contínuo). */
+    private fun startVoice() = com.lume.launcher.voice.Voice.open(this)
 }

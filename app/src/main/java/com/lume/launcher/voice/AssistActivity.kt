@@ -5,10 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
-import android.speech.RecognitionListener
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,37 +22,42 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.lifecycleScope
 import com.lume.launcher.LumeViewModel
 import com.lume.launcher.MainActivity
+import com.lume.launcher.data.Prefs
 import com.lume.launcher.routine.Reminders
 import com.lume.launcher.ui.LumeTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
- * A Lume por cima de qualquer app: abre ao segurar o botão de ligar / deslizar do canto
- * (quando a Lume é o assistente do celular) ou pelo bloco "Lume" das configurações rápidas.
- * Já começa ouvindo; responde na própria janela e pode falar a resposta.
+ * A Lume por cima de qualquer app (botão de ligar, bloco da barra de cima ou dizendo "Lume").
+ *
+ * O ditado é contínuo, como no Claude: o texto vai sendo escrito enquanto você fala, as pausas
+ * não cortam nada, você pode corrigir o texto e mandar quando quiser.
+ * No modo conversa (ou quando chamou dizendo "Lume") ela envia sozinha quando você termina,
+ * responde falando e volta a ouvir.
  */
 class AssistActivity : ComponentActivity() {
     private val vm: LumeViewModel by viewModels()
+    private val prefs by lazy { Prefs(this) }
+    private val main = Handler(Looper.getMainLooper())
 
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    /** Uma tela nossa está por cima (permissão do microfone, voz do Google): não fechar. */
-    private var keepOpen = false
-    /** Saiu da tela no meio de uma resposta: fecha quando ela terminar (para salvar no chat). */
-    private var finishWhenDone = false
-    private var askedByVoice = false
+    lateinit var dictation: Dictation
+        private set
+    lateinit var speaker: Speaker
+        private set
 
-    var listening by mutableStateOf(false)
-        private set
-    var heard by mutableStateOf("")
-        private set
-    var level by mutableStateOf(0f)
-        private set
+    /** O texto que está sendo ditado/escrito (dá para editar antes de enviar). */
+    var draft by mutableStateOf("")
     var hint by mutableStateOf<String?>(null)
         private set
+    /** Mãos livres: envia sozinho ao terminar de falar e volta a ouvir depois da resposta. */
+    var handsFree by mutableStateOf(false)
+        private set
+
+    private var keepOpen = false
+    private var finishWhenDone = false
+    private var askedByVoice = false
+    private var dictatedSomething = false
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         keepOpen = false
@@ -62,8 +66,13 @@ class AssistActivity : ComponentActivity() {
 
     private val googleVoice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         keepOpen = false
-        val text = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (text.isNullOrBlank()) hint = "Não ouvi nada. Toque no microfone para tentar de novo." else ask(text, byVoice = true)
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
+            draft = Dictation.append(draft, it); dictatedSomething = true
+        }
+    }
+
+    private val autoSend = Runnable {
+        if (handsFree && dictation.active && !dictation.speaking && dictation.partial.isBlank() && draft.isNotBlank()) send()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,19 +84,30 @@ class AssistActivity : ComponentActivity() {
         vm.voiceMode = true
         vm.refreshApps()
         vm.refreshUsage()
-        tts = TextToSpeech(this) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) tts?.language = Locale("pt", "BR")
+        handsFree = prefs.conversationMode || intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)
+        speaker = Speaker(this, lifecycleScope)
+        dictation = Dictation(this).apply {
+            bias = { vm.voiceBias() }
+            onText = { phrase ->
+                draft = Dictation.append(draft, phrase)
+                dictatedSomething = true
+                main.removeCallbacks(autoSend)
+            }
+            onPause = {
+                main.removeCallbacks(autoSend)
+                if (handsFree) main.postDelayed(autoSend, 1400)
+            }
         }
         setContent { LumeTheme { VoiceOverlay(vm, this) } }
 
-        // Resposta terminou: fala (se a pergunta foi por voz) e fecha se a pessoa já saiu.
+        // Resposta pronta: fala (se você perguntou falando) e, no modo conversa, volta a ouvir.
         lifecycleScope.launch {
             snapshotFlow { vm.thinking }.distinctUntilChanged().collect { thinking ->
                 if (thinking) return@collect
                 if (finishWhenDone) { finish(); return@collect }
-                val last = vm.messages.lastOrNull()
-                if (askedByVoice && vm.voiceSpeak && last?.role == "model") speak(last.text)
+                val last = vm.messages.lastOrNull()?.takeIf { it.role == "model" } ?: return@collect
+                if (askedByVoice && vm.voiceSpeak) speaker.speak(last.text) { if (handsFree && !isFinishing) listen() }
+                else if (handsFree && askedByVoice) listen()
             }
         }
         lifecycleScope.launch {
@@ -96,39 +116,36 @@ class AssistActivity : ComponentActivity() {
         if (savedInstanceState == null) listen()
     }
 
-    /** Chamou a Lume de novo com a janela aberta: ouve outra vez. */
+    /** Chamou a Lume de novo com a janela aberta: volta a ouvir. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) handsFree = true
         if (!vm.thinking) listen()
     }
 
     fun listen() {
-        tts?.stop()
+        speaker.stop()
         hint = null
-        if (vm.thinking) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { googleVoiceFallback(); return }
+        if (vm.thinking || dictation.active) return
+        if (!dictation.available) { googleVoiceFallback(); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             keepOpen = true
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(listener)
-            startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            )
-        }
-        heard = ""
-        listening = true
+        dictation.start()
     }
 
-    fun stopListening() {
-        recognizer?.stopListening()
+    /** Botão do microfone: liga/desliga o ditado (e interrompe a Lume se ela estiver falando). */
+    fun toggleMic() {
+        if (speaker.speaking) { speaker.stop(); listen(); return }
+        if (dictation.active) { main.removeCallbacks(autoSend); dictation.stop() } else listen()
+    }
+
+    fun toggleHandsFree() {
+        handsFree = !handsFree
+        prefs.conversationMode = handsFree
+        hint = if (handsFree) "Modo conversa: eu envio quando você terminar de falar e respondo falando." else "Modo conversa desligado: você envia quando quiser."
     }
 
     private fun googleVoiceFallback() {
@@ -143,55 +160,21 @@ class AssistActivity : ComponentActivity() {
         }
     }
 
-    private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() { level = 0f }
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-        override fun onPartialResults(partialResults: Bundle?) {
-            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                ?.takeIf { it.isNotBlank() }?.let { heard = it }
-        }
-        override fun onResults(results: Bundle?) {
-            listening = false
-            level = 0f
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.ifBlank { null } ?: heard
-            if (text.isBlank()) hint = "Não ouvi nada. Toque no microfone para tentar de novo." else ask(text, byVoice = true)
-        }
-        override fun onError(error: Int) {
-            listening = false
-            level = 0f
-            hint = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no microfone para tentar de novo."
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> "Sem internet para ouvir. Digite sua pergunta."
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "A Lume precisa do microfone. Toque no microfone para permitir."
-                else -> { if (heard.isBlank()) { googleVoiceFallback(); null } else "Não entendi. Toque no microfone e fale de novo." }
-            }
-            if (heard.isNotBlank() && hint == null) ask(heard, byVoice = true)
-        }
-    }
-
-    fun ask(text: String, byVoice: Boolean) {
-        val t = text.trim()
+    /** Envia o texto (ditado e/ou digitado). */
+    fun send() {
+        main.removeCallbacks(autoSend)
+        dictation.stop() // termina a frase que estava sendo ouvida e não escuta a própria voz da Lume
+        val t = draft.trim()
         if (t.isEmpty() || vm.thinking) return
-        tts?.stop()
+        speaker.stop()
         hint = null
-        heard = t
-        askedByVoice = byVoice
+        askedByVoice = dictatedSomething
+        dictatedSomething = false
+        draft = ""
         vm.send(t)
     }
 
-    private fun speak(raw: String) {
-        if (!ttsReady) return
-        val clean = com.lume.launcher.ui.stripTags(raw)
-            .replace(Regex("[*_#`>]"), "")
-            .replace(Regex("[\\p{So}\\p{Cn}\\x{1F000}-\\x{1FAFF}]"), "")
-            .replace("⚠️", "")
-            .trim()
-        if (clean.isNotEmpty()) tts?.speak(clean.take(3500), TextToSpeech.QUEUE_FLUSH, null, "lume")
-    }
+    fun stopSpeaking() = speaker.stop()
 
     /** "Continuar no chat": abre a Lume no chat desta conversa. */
     fun openInChat() {
@@ -206,8 +189,9 @@ class AssistActivity : ComponentActivity() {
     }
 
     fun close() {
-        tts?.stop()
-        recognizer?.cancel()
+        main.removeCallbacks(autoSend)
+        speaker.stop()
+        dictation.stop()
         if (vm.thinking) { finishWhenDone = true; moveTaskToBack(true) } else finish()
     }
 
@@ -215,19 +199,20 @@ class AssistActivity : ComponentActivity() {
         super.onStop()
         // Abriu outro app (ex.: "abre o WhatsApp") ou saiu: a janela some.
         if (keepOpen || isChangingConfigurations || isFinishing) return
-        recognizer?.cancel()
-        listening = false
-        if (vm.thinking) finishWhenDone = true else finish()
+        main.removeCallbacks(autoSend)
+        dictation.stop()
+        if (vm.thinking) finishWhenDone = true else if (!speaker.speaking) finish()
     }
 
     override fun onDestroy() {
-        recognizer?.destroy()
-        recognizer = null
-        tts?.shutdown()
+        main.removeCallbacksAndMessages(null)
+        dictation.destroy()
+        speaker.shutdown()
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_CHAT = "lume_chat_id"
+        const val EXTRA_FROM_HOTWORD = "lume_hotword"
     }
 }

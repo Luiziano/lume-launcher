@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -391,6 +392,7 @@ private fun VoicePage(vm: LumeViewModel) {
         isAssistant = com.lume.launcher.voice.Voice.isAssistant(ctx)
         onPauseOrDispose { }
     }
+    HotwordCard(vm)
     Card("Botão de ligar e canto da tela") {
         Text(
             if (isAssistant) "✓ A Lume é o assistente do seu celular." else "Deixe a Lume como o assistente do celular para chamar ela de qualquer tela.",
@@ -414,7 +416,8 @@ private fun VoicePage(vm: LumeViewModel) {
             com.lume.launcher.voice.Voice.addTile(act) { vm.toast = it }
         }) { Text("Adicionar bloco “Lume”") }
     }
-    Card("Resposta falada") {
+    VoiceChoiceCard(vm)
+    Card("Conversa") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Responder em voz alta", color = C.text)
@@ -422,10 +425,156 @@ private fun VoicePage(vm: LumeViewModel) {
             }
             androidx.compose.material3.Switch(checked = vm.voiceSpeak, onCheckedChange = vm::changeVoiceSpeak)
         }
+        Spacer(Modifier.height(10.dp))
+        val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+        var conv by remember { mutableStateOf(prefs.conversationMode) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Modo conversa (mãos livres)", color = C.text)
+                Note("Ela envia sozinha quando você termina de falar e volta a ouvir depois de responder. Desligado: você corrige o texto e envia quando quiser.")
+            }
+            androidx.compose.material3.Switch(checked = conv, onCheckedChange = { conv = it; prefs.conversationMode = it })
+        }
     }
     Button(onClick = { com.lume.launcher.voice.Voice.open(ctx) }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Testar agora") }
-    Card("E o “Ei Lume”?") {
-        Note("Ficar ouvindo o tempo todo gasta muita bateria e o Android só deixa o assistente do próprio celular fazer isso direito. Por isso a Lume abre pelo botão de ligar, pelo canto da tela ou pelo bloco na barra de cima.")
+    Card("Dica") {
+        Note("Enquanto o microfone está ligado, a Lume vai escrevendo o que você fala e espera nas pausas. Pare quando quiser, corrija o texto e envie.")
+    }
+}
+
+@Composable
+private fun HotwordCard(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+    var on by remember { mutableStateOf(prefs.hotword) }
+    var mic by remember { mutableStateOf(com.lume.launcher.voice.Hotword.hasMic(ctx)) }
+    var overlay by remember { mutableStateOf(com.lume.launcher.voice.Hotword.canOverlay(ctx)) }
+    var model by remember { mutableStateOf(com.lume.launcher.voice.Hotword.modelReady(ctx)) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        mic = com.lume.launcher.voice.Hotword.hasMic(ctx); overlay = com.lume.launcher.voice.Hotword.canOverlay(ctx)
+        model = com.lume.launcher.voice.Hotword.modelReady(ctx)
+        com.lume.launcher.voice.Hotword.sync(ctx)
+        onPauseOrDispose { }
+    }
+    val micAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { mic = it; com.lume.launcher.voice.Hotword.sync(ctx) }
+    fun download() {
+        if (progress != null) return
+        progress = 0f
+        scope.launch {
+            runCatching { com.lume.launcher.voice.Hotword.downloadModel(ctx) { p -> scope.launch { progress = p } } }
+                .onSuccess { model = true; com.lume.launcher.voice.Hotword.sync(ctx) }
+                .onFailure { vm.toast = "Não deu para baixar: ${it.message}" }
+            progress = null
+        }
+    }
+    Card("Diga “Lume”") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Chamar pelo nome", color = C.text)
+                Note("Com a tela ligada, diga “Lume” e ela aparece ouvindo. Funciona sem internet e nada sai do celular.")
+            }
+            androidx.compose.material3.Switch(checked = on, onCheckedChange = {
+                on = it; prefs.hotword = it
+                if (it && !mic) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                if (it && !model) download()
+                com.lume.launcher.voice.Hotword.sync(ctx)
+            })
+        }
+        if (on) {
+            Spacer(Modifier.height(10.dp))
+            Step("Microfone", mic, "Permitir") { micAsk.launch(android.Manifest.permission.RECORD_AUDIO) }
+            Step("Aparecer sobre outros apps", overlay, "Permitir") { com.lume.launcher.voice.Hotword.openOverlaySettings(ctx) }
+            val p = progress
+            if (p != null) {
+                Text("Baixando o ouvido da Lume… ${(p * 100).toInt()}%", color = C.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            } else Step("Ouvido offline (32 MB, uma vez)", model, "Baixar") { download() }
+            Spacer(Modifier.height(6.dp))
+            Note(
+                if (mic && overlay && model) "✓ Pronto! Diga “Lume” e espere o bip para falar. Gasta um pouco de bateria; para só com a tela desligada ou quando outro app usa o microfone."
+                else "Sem “Aparecer sobre outros apps” ela só abre quando você está na tela inicial."
+            )
+        }
+    }
+}
+
+@Composable
+private fun Step(label: String, ok: Boolean, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (ok) "✓" else "•", color = if (ok) Success else C.muted, fontSize = 16.sp, modifier = Modifier.width(22.dp))
+        Text(label, color = C.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (!ok) TextButton(onClick = onClick) { Text(action) }
+    }
+}
+
+@Composable
+private fun VoiceChoiceCard(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+    val speaker = remember { com.lume.launcher.voice.Speaker(ctx, scope) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { speaker.shutdown() } }
+    var engine by remember { mutableStateOf(prefs.voiceEngine) }
+    var natural by remember { mutableStateOf(prefs.naturalVoice) }
+    var phoneVoice by remember { mutableStateOf(prefs.androidVoice) }
+    var rate by remember { mutableStateOf(prefs.voiceRate) }
+    var phoneVoices by remember { mutableStateOf<List<android.speech.tts.Voice>>(emptyList()) }
+    LaunchedEffect(Unit) { repeat(10) { if (phoneVoices.isEmpty()) { kotlinx.coroutines.delay(300); phoneVoices = speaker.androidVoices() } } }
+    val sample = "Oi${vm.firstName?.let { ", $it" } ?: ""}! Eu sou a Lume. Como posso te ajudar hoje?"
+
+    Card("Voz da Lume") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("natural" to "Natural (IA)", "android" to "Do celular").forEach { (k, l) ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(if (engine == k) Amber else C.text.copy(alpha = 0.07f))
+                        .clickable { engine = k; prefs.voiceEngine = k }.padding(horizontal = 14.dp, vertical = 8.dp)
+                ) { Text(l, color = if (engine == k) Color(0xFF1A1300) else C.text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Note(if (engine == "natural") "Vozes do Gemini, que soam como gente. Precisam de internet; sem ela, a Lume usa a voz do celular."
+            else "Voz instalada no celular: funciona sem internet e responde na hora.")
+        Spacer(Modifier.height(8.dp))
+        if (engine == "natural") {
+            com.lume.launcher.voice.Speaker.NATURAL_VOICES.forEach { (id, desc) ->
+                VoiceRow(id, desc, natural == id, onPick = { natural = id; prefs.naturalVoice = id }) {
+                    natural = id; prefs.naturalVoice = id; speaker.speak(sample)
+                }
+            }
+        } else {
+            if (phoneVoices.isEmpty()) Note("Carregando as vozes do celular…")
+            phoneVoices.take(8).forEachIndexed { i, v ->
+                val desc = (if (v.isNetworkConnectionRequired) "precisa de internet" else "sem internet") + if (v.quality >= 400) " · alta qualidade" else ""
+                VoiceRow("Voz ${i + 1}", desc, phoneVoice == v.name || (phoneVoice == null && i == 0), onPick = { phoneVoice = v.name; prefs.androidVoice = v.name }) {
+                    phoneVoice = v.name; prefs.androidVoice = v.name; speaker.speak(sample)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Velocidade", color = C.text, fontSize = 14.sp)
+            androidx.compose.material3.Slider(
+                value = rate, onValueChange = { rate = it }, valueRange = 0.7f..1.5f,
+                onValueChangeFinished = { prefs.voiceRate = rate; speaker.speak(sample) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceRow(name: String, desc: String, selected: Boolean, onPick: () -> Unit, onListen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onPick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onPick)
+        Column(Modifier.weight(1f)) {
+            Text(name, color = C.text, fontSize = 15.sp)
+            Text(desc, color = C.muted, fontSize = 12.sp)
+        }
+        TextButton(onClick = onListen) { Text("▶ Ouvir") }
     }
 }
 

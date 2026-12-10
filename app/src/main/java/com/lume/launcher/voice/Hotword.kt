@@ -1,0 +1,256 @@
+package com.lume.launcher.voice
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import com.lume.launcher.R
+import com.lume.launcher.data.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * "Lume!": a Lume fica ouvindo só o próprio nome, sem internet (reconhecimento offline Vosk,
+ * nada sai do celular). Só com a tela ligada e desbloqueada, e para quando outro app usa o microfone.
+ */
+object Hotword {
+    private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip"
+    private const val MODEL_DIR = "vosk-pt"
+    /** "lume" + palavras parecidas, para "volume", "costume"… não acordarem a Lume. */
+    const val GRAMMAR = """["lume", "volume", "costume", "perfume", "legume", "lúmen", "fome", "nome", "uma", "[unk]"]"""
+
+    @Volatile internal var pausedBy = 0
+
+    fun modelDir(ctx: Context) = File(ctx.filesDir, MODEL_DIR)
+    fun modelReady(ctx: Context) = File(modelDir(ctx), "am/final.mdl").exists() || File(modelDir(ctx), "final.mdl").exists()
+
+    fun hasMic(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    /** "Aparecer sobre outros apps": sem isso o Android não deixa a Lume abrir por cima de outro app. */
+    fun canOverlay(ctx: Context) = Settings.canDrawOverlays(ctx)
+
+    fun openOverlaySettings(ctx: Context) {
+        runCatching {
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /** Baixa o "ouvido" offline da Lume (~32 MB, uma vez só). */
+    suspend fun downloadModel(ctx: Context, progress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        val zip = File(ctx.cacheDir, "vosk-pt.zip")
+        val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            if (conn.responseCode !in 200..299) error("Erro ${conn.responseCode} ao baixar")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: 32_453_112L
+            conn.inputStream.use { input ->
+                zip.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        progress((done.toFloat() / total).coerceAtMost(0.99f))
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+        val tmp = File(ctx.filesDir, "$MODEL_DIR.tmp").apply { deleteRecursively(); mkdirs() }
+        val base = tmp.canonicalPath + File.separator
+        ZipInputStream(zip.inputStream().buffered()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                // Tira a pasta de cima do zip (vosk-model-small-pt-0.3/…).
+                val name = e.name.substringAfter('/', "")
+                if (name.isEmpty()) continue
+                val f = File(tmp, name)
+                if (!f.canonicalPath.startsWith(base)) continue // nunca escreve fora da pasta
+                if (e.isDirectory) f.mkdirs() else { f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) } }
+            }
+        }
+        zip.delete()
+        val dir = modelDir(ctx)
+        dir.deleteRecursively()
+        if (!tmp.renameTo(dir)) error("Não deu para salvar o modelo de voz")
+        progress(1f)
+    }
+
+    /** Liga ou desliga conforme a configuração (chamado quando a Lume abre). */
+    fun sync(ctx: Context) {
+        val on = Prefs(ctx).hotword && hasMic(ctx) && modelReady(ctx)
+        val i = Intent(ctx, HotwordService::class.java)
+        if (on) runCatching { ctx.startForegroundService(i) } else ctx.stopService(i)
+    }
+
+    /** A Lume vai usar o microfone (ditado): solta o microfone. */
+    fun pause(ctx: Context) {
+        pausedBy++
+        HotwordService.instance?.refresh()
+    }
+
+    fun resume(ctx: Context) {
+        pausedBy = (pausedBy - 1).coerceAtLeast(0)
+        HotwordService.instance?.refresh()
+    }
+}
+
+class HotwordService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var model: Model? = null
+    private var speech: SpeechService? = null
+    private var screenOn = true
+    private var otherRecording = false
+    private var lastTrigger = 0L
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            screenOn = i.action != Intent.ACTION_SCREEN_OFF
+            refresh()
+        }
+    }
+
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            // Outro app (ligação, gravador, WhatsApp…) quer o microfone: a Lume sai da frente.
+            val others = configs.size - (if (speech != null) 1 else 0)
+            val busy = others > 0
+            if (busy != otherRecording) { otherRecording = busy; main.postDelayed({ refresh() }, if (busy) 0 else 1500) }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ouvindo “Lume”", NotificationManager.IMPORTANCE_MIN).apply {
+            description = "Aparece enquanto a Lume espera você chamar pelo nome"
+            setShowBadge(false)
+        })
+        val stop = PendingIntent.getService(this, 1, Intent(this, HotwordService::class.java).setAction(ACTION_OFF), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 2, Intent(this, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("Diga “Lume” para chamar")
+            .setContentText("Ouvindo só o nome dela, sem internet")
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Desligar", stop).build())
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        else startForeground(NOTIF_ID, n)
+        screenOn = getSystemService(PowerManager::class.java).isInteractive
+        registerReceiver(screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
+        audio.registerAudioRecordingCallback(recordingCallback, main)
+        Thread {
+            model = runCatching { Model(Hotword.modelDir(this).absolutePath) }.getOrNull()
+            main.post { if (model == null) stopSelf() else refresh() }
+        }.start()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_OFF) {
+            Prefs(this).hotword = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        refresh()
+        return START_STICKY
+    }
+
+    /** Liga ou solta o microfone conforme a tela, o ditado da Lume e outros apps. */
+    fun refresh() {
+        main.post {
+            val want = model != null && screenOn && Hotword.pausedBy == 0 && !otherRecording && Hotword.hasMic(this)
+            if (want && speech == null) startListening() else if (!want && speech != null) stopListening()
+        }
+    }
+
+    private fun startListening() {
+        val m = model ?: return
+        runCatching {
+            val rec = Recognizer(m, 16000f, Hotword.GRAMMAR)
+            speech = SpeechService(rec, 16000f).also { it.startListening(listener) }
+        }.onFailure { speech = null }
+    }
+
+    private fun stopListening() {
+        speech?.let { runCatching { it.stop(); it.shutdown() } }
+        speech = null
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
+        override fun onResult(hypothesis: String?) = check(hypothesis, "text")
+        override fun onFinalResult(hypothesis: String?) {}
+        override fun onError(exception: Exception?) { stopListening(); main.postDelayed({ refresh() }, 2000) }
+        override fun onTimeout() { stopListening(); refresh() }
+    }
+
+    private fun check(json: String?, field: String) {
+        val text = runCatching { JSONObject(json ?: return).optString(field) }.getOrNull() ?: return
+        if (text.split(' ').none { it == "lume" }) return
+        val now = System.currentTimeMillis()
+        if (now - lastTrigger < 3000) return
+        lastTrigger = now
+        stopListening() // o ditado da Lume vai precisar do microfone
+        runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
+        runCatching {
+            startActivity(Intent(this, AssistActivity::class.java)
+                .putExtra(AssistActivity.EXTRA_FROM_HOTWORD, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        main.postDelayed({ refresh() }, 1500)
+    }
+
+    override fun onDestroy() {
+        instance = null
+        main.removeCallbacksAndMessages(null)
+        stopListening()
+        runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { audio.unregisterAudioRecordingCallback(recordingCallback) }
+        model?.close()
+        model = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var instance: HotwordService? = null
+        private const val CHANNEL = "hotword"
+        private const val NOTIF_ID = 7001
+        private const val ACTION_OFF = "com.lume.launcher.HOTWORD_OFF"
+    }
+}

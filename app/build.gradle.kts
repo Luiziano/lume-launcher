@@ -36,6 +36,8 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"Luiziano/lume-launcher\"")
         // Chave do Gemini embutida no APK: vem do Secret GEMINI_API_KEY (GitHub) ou de
         // geminiKey= em ~/.lume-launcher/keystore.properties (PC). Nunca fica no código.
+        // Só os processadores de celulares de verdade (+ x86_64 do emulador): APK menor com o "ouvido" offline.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         val geminiKey = (secret("GEMINI_API_KEY", "geminiKey") ?: "").trim()
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
     }
@@ -100,4 +102,7 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    // "Lume!": reconhecimento offline só do nome da Lume (Vosk, Apache 2.0)
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 }

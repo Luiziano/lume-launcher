@@ -196,6 +196,13 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeVoiceSpeak(on: Boolean) { voiceSpeak = on; prefs.voiceSpeak = on }
 
+    /** Palavras que o reconhecimento de voz deve entender melhor: Lume, apps, horários da rotina. */
+    fun voiceBias(): List<String> {
+        val fav = apps.filter { it.key in favorites }.map { it.label }
+        return (listOf("Lume", "rotina", "lembrete", "alarme", "devocional") + routines.map { it.title } + fav + apps.map { it.label })
+            .map { it.trim() }.filter { it.length in 2..30 }.distinct().take(60)
+    }
+
     /** Abriu um chat vindo de fora (janela de voz): recarrega a lista e entra nele. */
     fun openChatFromOutside(id: Long) {
         viewModelScope.launch {
@@ -689,6 +696,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Não repita fatos que já estão na memória. Use a memória com naturalidade, sem ficar listando o que sabe.
             ${if (newChat) "TÍTULO: esta é a primeira mensagem de um chat novo. Coloque também no FINAL uma linha [[titulo: assunto em 2 a 5 palavras]] que resuma o assunto deste chat." else "Este chat é sobre um assunto específico: mantenha o foco nele (a memória sobre o usuário vale para todos os chats)."}
             Essas linhas [[...]] são escondidas do usuário.
+
+            VOZ: muitas mensagens do usuário são ditadas por voz e podem ter erros de transcrição (palavras trocadas por
+            outras de som parecido, nomes errados, falta de pontuação, frases emendadas). Entenda pelo sentido mais provável
+            no contexto da conversa, da rotina e dos apps dele. Quando for anotar algo (memória, rotina, alarme, evento),
+            escreva a versão corrigida e bem escrita, nunca o erro de transcrição. Se algo essencial ficou ambíguo
+            (ex.: horário ou nome), confirme em uma frase curta antes de agir.
             ${unusedApps?.takeIf { it.isNotEmpty() }?.let { l -> "APPS PARADOS (sem abrir há 30+ dias, a pessoa pode desinstalar pela ação \"limpeza\"): " + l.take(15).joinToString { it.label } } ?: ""}
             ${if (voiceMode) "MODO VOZ: o usuário está falando com você por voz, fora do launcher. Responda em 1 a 3 frases curtas e naturais para serem lidas em voz alta, sem listas, títulos, emojis ou markdown." else ""}
         """.trimIndent()

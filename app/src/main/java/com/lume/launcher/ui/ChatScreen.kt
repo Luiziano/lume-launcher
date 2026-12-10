@@ -143,7 +143,29 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
     val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
     val notAtBottom by remember { derivedStateOf { listState.canScrollForward } }
 
+    // Ditado contínuo (estilo Claude): o texto vai sendo escrito, pausas não cortam, você corrige e envia.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val dictation = remember { com.lume.launcher.voice.Dictation(ctx) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        dictation.bias = { vm.voiceBias() }
+        dictation.onText = { input = com.lume.launcher.voice.Dictation.append(input, it) }
+        onDispose { dictation.destroy() }
+    }
+    val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { ok -> if (ok) dictation.start() else vm.toast = "Sem o microfone não dá para ditar." }
+    fun mic() {
+        when {
+            dictation.active -> dictation.stop()
+            !dictation.available -> onVoice()
+            ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED -> dictation.start()
+            else -> micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(dictation.error) { dictation.error?.let { vm.toast = it } }
+
     fun submit() {
+        if (dictation.active) dictation.stop()
         if (input.isNotBlank() && !vm.thinking) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             vm.send(input); input = ""
@@ -213,7 +235,8 @@ fun ChatScreen(vm: LumeViewModel, onVoice: () -> Unit) {
                 value = input, onValueChange = { input = it },
                 placeholder = if (current == null) "Pergunte qualquer coisa…" else "Mensagem para a Lume",
                 thinking = vm.thinking,
-                onSend = ::submit, onVoice = onVoice, onStop = vm::cancelAnswer,
+                onSend = ::submit, onVoice = ::mic, onStop = vm::cancelAnswer,
+                dictating = dictation.active, partial = dictation.partial, level = dictation.level,
             )
         }
 
@@ -570,8 +593,9 @@ private fun TypingDots() {
 private fun Composer(
     value: String, onValueChange: (String) -> Unit, placeholder: String, thinking: Boolean,
     onSend: () -> Unit, onVoice: () -> Unit, onStop: () -> Unit,
+    dictating: Boolean = false, partial: String = "", level: Float = 0f,
 ) {
-    val canSend = value.isNotBlank() && !thinking
+    val canSend = (value.isNotBlank() || partial.isNotBlank()) && !thinking
     val sendBg by animateColorAsState(
         when { thinking -> C.text; canSend -> Amber; else -> C.text.copy(alpha = 0.12f) }, tween(180), label = "send"
     )
@@ -584,18 +608,22 @@ private fun Composer(
             verticalAlignment = Alignment.Bottom
         ) {
             Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) Text(placeholder, color = C.muted, fontSize = 16.sp, maxLines = 1)
+                if (value.isEmpty() && partial.isEmpty())
+                    Text(if (dictating) "Pode falar… eu espero" else placeholder, color = C.muted, fontSize = 16.sp, maxLines = 1)
                 BasicTextField(
                     value = value, onValueChange = onValueChange, maxLines = 6,
+                    visualTransformation = com.lume.launcher.voice.partialTransformation(partial, C.muted),
                     textStyle = TextStyle(color = C.text, fontSize = 16.sp, lineHeight = 22.sp),
                     cursorBrush = SolidColor(Amber),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            val micScale by androidx.compose.animation.core.animateFloatAsState(if (dictating) 1f + level * 0.2f else 1f, label = "mic")
             Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onVoice),
+                Modifier.size(44.dp).graphicsLayer { scaleX = micScale; scaleY = micScale }.clip(CircleShape)
+                    .background(if (dictating) Amber.copy(alpha = 0.22f) else Color.Transparent).clickable(onClick = onVoice),
                 contentAlignment = Alignment.Center
-            ) { Icon(MicIcon, "Falar", tint = C.text.copy(alpha = 0.8f), modifier = Modifier.size(22.dp)) }
+            ) { Icon(MicIcon, if (dictating) "Parar de ditar" else "Ditar", tint = if (dictating) C.accentText else C.text.copy(alpha = 0.8f), modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(4.dp))
             // Enviar (âmbar quando há texto) vira "parar" enquanto a Lume responde.
             Box(

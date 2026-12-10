@@ -53,4 +53,31 @@ class Prefs(context: Context) {
     var cleanupKeep: Set<String>
         get() = sp.getStringSet("cleanup_keep", emptySet())!!.toSet()
         set(v) = sp.edit().putStringSet("cleanup_keep", v).apply()
+
+    /** Voz da Lume: "natural" (Gemini) ou "android" (voz do celular). */
+    var voiceEngine: String
+        get() = sp.getString("voice_engine", "natural") ?: "natural"
+        set(v) = sp.edit().putString("voice_engine", v).apply()
+
+    var naturalVoice: String
+        get() = sp.getString("natural_voice", "Kore") ?: "Kore"
+        set(v) = sp.edit().putString("natural_voice", v).apply()
+
+    var androidVoice: String?
+        get() = sp.getString("android_voice", null)
+        set(v) = sp.edit().putString("android_voice", v).apply()
+
+    var voiceRate: Float
+        get() = sp.getFloat("voice_rate", 1.05f)
+        set(v) = sp.edit().putFloat("voice_rate", v).apply()
+
+    /** Modo conversa: envia sozinho quando você para de falar e volta a ouvir depois da resposta. */
+    var conversationMode: Boolean
+        get() = sp.getBoolean("conversation_mode", false)
+        set(v) = sp.edit().putBoolean("conversation_mode", v).apply()
+
+    /** Ficar ouvindo a palavra "Lume" (com a tela ligada). */
+    var hotword: Boolean
+        get() = sp.getBoolean("hotword", false)
+        set(v) = sp.edit().putBoolean("hotword", v).apply()
 }

@@ -145,4 +145,58 @@ object Gemini {
             conn.disconnect()
         }
     }
+
+    // ---------------------------------------------------------------- Voz natural (TTS)
+
+    /** Modelos de voz do Gemini, do mais novo para o mais antigo (se um falhar, tenta o próximo). */
+    private val TTS_MODELS = listOf("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
+    @Volatile private var ttsModel: String? = null
+
+    /** Áudio PCM 16 bits mono e a taxa (normalmente 24000 Hz). */
+    class Speech(val pcm: ByteArray, val rate: Int)
+
+    suspend fun speech(apiKey: String, text: String, voice: String): Speech = withContext(Dispatchers.IO) {
+        var last: Exception? = null
+        for (model in listOfNotNull(ttsModel) + TTS_MODELS.filter { it != ttsModel }) {
+            try {
+                return@withContext speechWith(apiKey, model, text, voice).also { ttsModel = model }
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: GeminiException("Voz indisponível")
+    }
+
+    private fun speechWith(apiKey: String, model: String, text: String, voice: String): Speech {
+        val body = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                "Fale em português do Brasil, com voz calorosa, natural e no ritmo de uma conversa: $text")))))
+            put("generationConfig", JSONObject().apply {
+                put("responseModalities", JSONArray().put("AUDIO"))
+                put("speechConfig", JSONObject().put("voiceConfig",
+                    JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice))))
+            })
+        }
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 30_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("x-goog-api-key", apiKey)
+            androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
+            androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val text2 = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw GeminiException(
+                runCatching { JSONObject(text2).getJSONObject("error").getString("message") }.getOrDefault("Erro HTTP $code"))
+            val part = JSONObject(text2).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+                .getJSONArray("parts").let { ps -> (0 until ps.length()).map { ps.getJSONObject(it) }.first { it.has("inlineData") } }
+            val inline = part.getJSONObject("inlineData")
+            val rate = Regex("""rate=(\d+)""").find(inline.optString("mimeType"))?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+            return Speech(android.util.Base64.decode(inline.getString("data"), android.util.Base64.DEFAULT), rate)
+        } finally {
+            conn.disconnect()
+        }
+    }
 }

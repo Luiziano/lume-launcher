@@ -7,3 +7,9 @@
 # Mantém nomes de linha nos erros (ajuda a descobrir bugs).
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Vosk (ouvir "Lume" offline) usa JNA: as classes são chamadas pelo código nativo.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class org.vosk.** { *; }
+-dontwarn java.awt.**
