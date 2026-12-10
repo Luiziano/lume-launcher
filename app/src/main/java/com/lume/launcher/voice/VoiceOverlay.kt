@@ -73,9 +73,7 @@ fun VoiceOverlay(vm: LumeViewModel, ui: AssistActivity) {
     val sp = ui.speaker
 
     Box(
-        Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.38f * appear.value.coerceIn(0f, 1f)))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { ui.close() },
+        Modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
     ) {
         Column(
@@ -224,3 +222,4 @@ fun partialTransformation(partial: String, color: Color) = androidx.compose.ui.t
         })
     }
 }
+

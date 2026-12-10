@@ -33,6 +33,9 @@ object Actions {
         {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas simples: ${Wallpapers.names()}; ou um id da biblioteca)
         {"tipo":"evento","titulo":"Dentista","inicio":"2026-12-10T14:00","fim":"2026-12-10T15:00","local":""}
         {"tipo":"mensagem","app":"whatsapp","contato":"Mãe","texto":"Vou chegar às 20h"}   (no WhatsApp: entra no app, procura o contato na lista do WhatsApp, abre a conversa e escreve; envia com a confirmação do usuário. app: whatsapp, sms, telegram ou outro app de mensagem. contato = nome da pessoa como está no WhatsApp; pode passar alternativas com "|" usando a memória, ex.: "Mãe|Ana Souza"; ou use "numero" no lugar)
+        {"tipo":"abrir_conversa","contato":"Ana"}   (só entra na conversa da pessoa no WhatsApp, sem escrever nada; use quando o usuário pedir só para abrir/entrar/ir na conversa)
+        {"tipo":"escrever","texto":"Oi, tudo bem?","enviar":false}   (escreve no campo do app que está aberto por baixo, ex.: a conversa do WhatsApp; "enviar":true só se o usuário pediu para enviar)
+        {"tipo":"enviar"}   (toca em enviar na conversa aberta)
         {"tipo":"chamada","app":"whatsapp","contato":"Mãe","video":true}   (liga pelo WhatsApp, de vídeo ou voz; "app":"telefone" faz ligação normal pela agenda)
         {"tipo":"fazer_no_app","app":"Spotify","tarefa":"tocar a playlist Louvor da manhã"}   (a Lume abre um app LIBERADO e faz a tarefa tocando na tela; pede confirmação antes de enviar, ligar ou publicar)
         {"tipo":"ligar","numero":"11999999999"}
@@ -111,6 +114,9 @@ object Actions {
             }
             "mensagem", "enviar_mensagem", "whatsapp" -> Messaging.send(ctx, a)
             "chamada", "videochamada" -> Messaging.call(ctx, a)
+            "abrir_conversa" -> Messaging.openChat(ctx, a)
+            "escrever", "digitar" -> Messaging.writeHere(ctx, a)
+            "enviar" -> Messaging.sendHere(ctx)
             "fazer_no_app" -> {
                 val app = findApp(apps.ifEmpty { com.lume.launcher.data.Apps.load(ctx) }, a.optString("app")) ?: error("Não achei o app “${a.optString("app")}”")
                 if (app.pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps)

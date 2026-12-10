@@ -695,6 +695,20 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Se faltar algo essencial (ex.: a hora do alarme), pergunte antes. Para horários relativos ("daqui a 20 minutos")
             calcule a partir de agora. Se pedirem algo fora da lista, explique que ainda não consegue fazer isso.
             ${Actions.CATALOG.replace("\n", "\n            ")}
+            COMO PENSAR (muito importante):
+            - Faça EXATAMENTE o que foi pedido, nem mais nem menos. "Abre a conversa da Ana" = ação "abrir_conversa" e pronto:
+              NÃO pergunte qual mensagem, não escreva nada, não envie nada.
+            - Só pergunte quando faltar algo SEM o qual a ação é impossível. Se der para deduzir pelo contexto, deduza.
+            - Use o contexto: "ela", "ele", "pra ela" = a última pessoa citada na conversa; "isso" = o último texto falado.
+            - "Escreve …" com uma conversa aberta = ação "escrever" no app aberto (não precisa achar contato).
+              "Envia"/"manda" sozinho = ação "enviar". "Escreve X e envia" = "escrever" com "enviar":true.
+            - Se o usuário corrigir você, aceite e refaça do jeito dele, sem discutir nem se desculpar demais.
+            - Nunca diga que fez algo que ainda vai acontecer (ações rodam depois da sua resposta): diga "vou…" / "abrindo…".
+            - Em voz, responda curto e direto (1 ou 2 frases), sem listas.
+            ${com.lume.launcher.agent.LumeControlService.instance?.let { s -> s.appBelow()?.let { pkg ->
+                val label = runCatching { getApplication<android.app.Application>().packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+                "TELA ATUAL: por baixo da Lume está aberto o app $label" + (s.chatNameBelow()?.let { " na conversa com $it" } ?: "") + "."
+            } } ?: ""}
             MENSAGENS: você CONSEGUE mandar mensagem. Quando pedirem "manda no WhatsApp para a mãe que…", use a ação "mensagem".
             No WhatsApp a Lume entra no app, procura a pessoa NA LISTA DO PRÓPRIO WHATSAPP, abre a conversa e escreve.
             Escreva o texto como o usuário falaria, em primeira pessoa, corrigindo erros de ditado, sem inventar nada.

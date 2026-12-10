@@ -40,7 +40,7 @@ class LumeControlService : AccessibilityService() {
     override fun onServiceConnected() { instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onDestroy() { instance = null; hideCard(); scope.cancel(); super.onDestroy() }
+    override fun onDestroy() { instance = null; stopWriting(); hideCard(); scope.cancel(); super.onDestroy() }
     override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
 
     // ---------------- WhatsApp ----------------
@@ -69,6 +69,55 @@ class LumeControlService : AccessibilityService() {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no WhatsApp"}", done = true) }
         }
+    }
+
+    /** Só entra na conversa da pessoa, sem escrever nada. */
+    fun whatsappOpen(pkg: String, names: List<String>) {
+        job?.cancel()
+        job = scope.launch {
+            try { val name = openChat(pkg, names); showCard("✓ Conversa com $name aberta. Diga “Lume, escreva…” para ditar.", done = true) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no WhatsApp"}", done = true) }
+        }
+    }
+
+    // ---------------- O app que está por baixo da Lume (ex.: a conversa aberta) ----------------
+
+    /** Pacote do app aberto por baixo da janela da Lume. */
+    fun appBelow(): String? = windows
+        .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+        .mapNotNull { runCatching { it.root?.packageName?.toString() }.getOrNull() }
+        .firstOrNull { it != packageName && it != "com.android.systemui" }
+
+    /** Campo de escrever do app por baixo (na conversa do WhatsApp, o campo de mensagem). */
+    fun inputBelow(): AccessibilityNodeInfo? {
+        val pkg = appBelow() ?: return null
+        val r = root(pkg) ?: return null
+        // Aqui o campo pode estar coberto pelo cartão da Lume: não exige "visível".
+        val eds = all(r).filter { it.isEditable }
+        return idAny(r, pkg, "entry") ?: eds.firstOrNull { it.isFocused } ?: eds.lastOrNull()
+    }
+
+    /** Nome de quem está na conversa aberta (quando dá para saber). */
+    fun chatNameBelow(): String? {
+        val pkg = appBelow() ?: return null
+        val r = root(pkg) ?: return null
+        return (idAny(r, pkg, "conversation_contact_name") ?: idAny(r, pkg, "conversation_contact"))?.text?.toString()
+    }
+
+    fun writeBelow(text: String): Boolean {
+        val n = inputBelow() ?: return false
+        setText(n, text)
+        return true
+    }
+
+    fun sendBelow(): Boolean {
+        val pkg = appBelow() ?: return false
+        val r = root(pkg) ?: return false
+        if (inputBelow()?.text.isNullOrBlank()) return false
+        val btn = idAny(r, pkg, "send") ?: all(r).firstOrNull { n -> n.contentDescription?.let { d -> norm(d.toString()).let { it == "enviar" || it == "send" } } == true } ?: return false
+        click(btn)
+        return true
     }
 
     /** Abre o WhatsApp, acha a pessoa na lista dele e entra na conversa. Devolve o nome achado. */
@@ -296,6 +345,9 @@ class LumeControlService : AccessibilityService() {
     private fun byId(r: AccessibilityNodeInfo, pkg: String, id: String) =
         r.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull { it.isVisibleToUser }
 
+    private fun idAny(r: AccessibilityNodeInfo, pkg: String, id: String) =
+        r.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull()
+
     private fun byDesc(r: AccessibilityNodeInfo, words: List<String>): AccessibilityNodeInfo? =
         all(r).firstOrNull { n -> n.isVisibleToUser && n.contentDescription?.let { d -> norm(d.toString()).let { s -> words.any { s == it || s.startsWith("$it ") } } } == true }
 
@@ -335,6 +387,120 @@ class LumeControlService : AccessibilityService() {
         n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         })
+    }
+
+    // ---------------- Ditar direto na conversa aberta ----------------
+
+    private var dictation: com.lume.launcher.voice.Dictation? = null
+    private var writePanel: View? = null
+    private var writeLive: TextView? = null
+    private var writeHint: TextView? = null
+    private var written = ""
+    val writing get() = dictation != null
+
+    /**
+     * Fica por cima do app (sem tirar ele da frente), ouvindo: o que você fala vai sendo escrito
+     * no campo de mensagem. "envie" manda, "apaga" limpa, "pronto" para.
+     */
+    fun startWriting(target: String, first: String) {
+        stopWriting()
+        written = ""
+        val d = com.lume.launcher.voice.Dictation(this).apply {
+            bias = { listOf("envie", "apaga", "pronto") }
+            onText = { phrase -> writePhrase(phrase) }
+        }
+        dictation = d
+        showWritePanel(target)
+        if (first.isNotBlank()) writePhrase(first) else writeBelow("")
+        d.start()
+        // Mostra o que está sendo ouvido ao vivo, no painel e no próprio campo.
+        scope.launch {
+            var last = ""
+            while (dictation === d) {
+                if (!d.active) { stopWriting(); break }
+                val live = com.lume.launcher.voice.Dictation.append(written, d.partial)
+                if (live != last) {
+                    last = live
+                    writeBelow(live)
+                    writeLive?.text = live.ifBlank { "Pode falar a mensagem…" }
+                }
+                delay(200)
+            }
+        }
+    }
+
+    private fun writePhrase(phrase: String) {
+        val vc = com.lume.launcher.voice.VoiceCommands
+        when {
+            vc.isSend(phrase) -> { sendWritten(); return }
+            vc.isEraseAll(phrase) -> written = ""
+            vc.isEraseWord(phrase) -> written = written.trimEnd().substringBeforeLast(' ', "")
+            vc.isDone(phrase) -> { writeBelow(written); stopWriting(); return }
+            else -> {
+                val before = vc.textBeforeSend(phrase)
+                if (before != null) { written = com.lume.launcher.voice.Dictation.append(written, before); writeBelow(written); sendWritten(); return }
+                written = com.lume.launcher.voice.Dictation.append(written, phrase)
+            }
+        }
+        writeBelow(written)
+        writeLive?.text = written.ifBlank { "Pode falar a mensagem…" }
+    }
+
+    private fun sendWritten() {
+        if (written.isBlank()) { writeHint?.text = "Ainda não tem nada escrito. Fale a mensagem primeiro."; return }
+        writeBelow(written)
+        scope.launch {
+            delay(350)
+            val ok = sendBelow()
+            writeHint?.text = if (ok) "✓ Enviada" else "Não achei o botão de enviar. Toque nele você mesmo."
+            delay(if (ok) 900 else 2500)
+            stopWriting()
+        }
+    }
+
+    fun stopWriting() {
+        val d = dictation ?: run { writePanel?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }; writePanel = null; return }
+        dictation = null
+        d.onText = {}
+        d.destroy()
+        writePanel?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        writePanel = null; writeLive = null; writeHint = null
+    }
+
+    private fun showWritePanel(target: String) {
+        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(14), dp(14))
+            background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(0xF51C1D24.toInt()) }
+            elevation = dp(10).toFloat()
+        }
+        box.addView(TextView(this).apply { text = "✍️  Escrevendo em $target"; setTextColor(0xFFB8B8C0.toInt()); textSize = 14f; maxLines = 1 })
+        val live = TextView(this).apply {
+            text = "Pode falar a mensagem…"; setTextColor(0xFFFFFFFF.toInt()); textSize = 18f; maxLines = 6
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        box.addView(live)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun button(label: String, primary: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 14f; setPadding(dp(16), dp(8), dp(16), dp(8))
+            setTextColor(if (primary) 0xFF1A1300.toInt() else 0xFFFFFFFF.toInt())
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(if (primary) 0xFFFFB020.toInt() else 0x22FFFFFF) }
+            setOnClickListener { click() }
+        }.also { row.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) }
+        button("Enviar", true) { writePhrase("envie") }
+        button("Apagar", false) { writePhrase("apaga") }
+        button("Pronto", false) { writePhrase("pronto") }
+        box.addView(row)
+        val hint = TextView(this).apply { text = "Ou diga: “envie”, “apaga”, “pronto”"; setTextColor(0xFF8A8A94.toInt()); textSize = 12f; setPadding(0, dp(8), 0, 0) }
+        box.addView(hint)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP; y = dp(40); horizontalMargin = 0.03f }
+        runCatching { getSystemService(WindowManager::class.java).addView(box, lp); writePanel = box; writeLive = live; writeHint = hint }
     }
 
     // ---------------- Cartão flutuante ----------------

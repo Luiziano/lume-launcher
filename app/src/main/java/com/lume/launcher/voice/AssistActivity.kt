@@ -91,7 +91,10 @@ class AssistActivity : ComponentActivity() {
         speaker = Speaker(this, lifecycleScope)
         dictation = Dictation(this).apply {
             bias = { vm.voiceBias() }
-            onText = { phrase ->
+            onText = onText@{ phrase ->
+                // Comandos na hora, sem esperar a IA: "escreva …" com uma conversa aberta, e "envie".
+                if (draft.isBlank() && startWriteIfPossible(phrase)) return@onText
+                if (draft.isBlank() && VoiceCommands.isSend(phrase) && sendBelowNow()) return@onText
                 draft = Dictation.append(draft, phrase)
                 dictatedSomething = true
                 main.removeCallbacks(autoSend)
@@ -101,7 +104,9 @@ class AssistActivity : ComponentActivity() {
                 if (handsFree) main.postDelayed(autoSend, 1400)
             }
         }
+        applyWindow()
         setContent { LumeTheme { VoiceOverlay(vm, this) } }
+
 
         // Resposta pronta: fala (se você perguntou falando) e, no modo conversa, volta a ouvir.
         lifecycleScope.launch {
@@ -133,6 +138,58 @@ class AssistActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) { handsFree = true; main.removeCallbacks(closeIfSilent); main.postDelayed(closeIfSilent, 9_000) }
         if (!vm.thinking) listen()
+    }
+
+    /**
+     * A janela cobre só o cartão (não a tela toda): assim o Android continua mostrando o app
+     * por baixo para a Lume (senão ela não acha a conversa aberta para escrever).
+     * Escurecer o fundo e fechar ao tocar fora são feitos pela própria janela.
+     */
+    private fun applyWindow() {
+        val w = window
+        val lp = w.attributes
+        lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT
+        lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT
+        lp.gravity = android.view.Gravity.BOTTOM
+        lp.dimAmount = 0.38f
+        w.attributes = lp
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        // Tocou fora do cartão: fecha.
+        if (event.action == android.view.MotionEvent.ACTION_OUTSIDE) { close(); return true }
+        return super.onTouchEvent(event)
+    }
+
+    // ---------------- Ditar na conversa aberta ----------------
+
+    private fun startWriteIfPossible(text: String): Boolean {
+        val rest = VoiceCommands.writeRest(text) ?: return false
+        val svc = com.lume.launcher.agent.LumeControlService.instance ?: return false
+        val pkg = svc.appBelow() ?: return false
+        if (pkg !in prefs.allowedApps || svc.inputBelow() == null) return false
+        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault("app")
+        val target = svc.chatNameBelow()?.let { "$label · $it" } ?: label
+        // O painel de ditar fica por cima da conversa (pelo "Controlar apps"); esta janela sai da frente.
+        main.removeCallbacksAndMessages(null)
+        speaker.stop()
+        dictation.stop()
+        draft = ""
+        svc.startWriting(target, rest)
+        finish()
+        return true
+    }
+
+    /** "Envie" sozinho, com uma mensagem já escrita na conversa aberta. */
+    private fun sendBelowNow(): Boolean {
+        val svc = com.lume.launcher.agent.LumeControlService.instance ?: return false
+        if (svc.appBelow()?.let { it in prefs.allowedApps } != true) return false
+        if (!svc.sendBelow()) return false
+        dictation.stop(); hint = "✓ Enviada"
+        main.postDelayed({ if (!isFinishing) finish() }, 900)
+        return true
     }
 
     /** Modo conversa: escuta a próxima pergunta, mas se ninguém falar em 8 s ela para (não fica ouvindo a TV). */
@@ -203,6 +260,8 @@ class AssistActivity : ComponentActivity() {
         dictation.stop() // termina a frase que estava sendo ouvida e não escuta a própria voz da Lume
         val t = draft.trim()
         if (t.isEmpty() || vm.thinking) return
+        if (startWriteIfPossible(t)) return
+        if (VoiceCommands.isSend(t) && sendBelowNow()) { draft = ""; return }
         speaker.stop()
         hint = null
         askedByVoice = dictatedSomething

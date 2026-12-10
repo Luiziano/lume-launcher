@@ -28,8 +28,13 @@ object Messaging {
 
         // WhatsApp: entra no próprio app, procura na lista dele, abre a conversa e escreve.
         if ((app.startsWith("whats") || app.startsWith("zap")) && who.isNotBlank() && rawNumber.isBlank()) {
-            if (text.isBlank()) error("Qual é a mensagem?")
             val (pkg, service) = whatsappControl(ctx)
+            if (text.isBlank()) {
+                // Pediu só para entrar na conversa: entra e não pergunta mensagem nenhuma.
+                val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsappOpen(pkg, names) }
+                return "Abrindo a conversa com ${names.first()} no WhatsApp"
+            }
             val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
             val auto = com.lume.launcher.data.Prefs(ctx).autoSend
             android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsapp(pkg, names, text, auto) }
@@ -68,6 +73,33 @@ object Messaging {
             error("Para eu mexer no WhatsApp, ative “Controlar apps” em Configurações › Permissões (abri a tela para você). Não fiz nada ainda.")
         }
         return pkg to service
+    }
+
+    /** Só abre a conversa com a pessoa (sem escrever). */
+    fun openChat(ctx: Context, a: JSONObject): String {
+        val who = a.optString("contato").trim().ifBlank { error("Conversa com quem?") }
+        val (pkg, service) = whatsappControl(ctx)
+        val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsappOpen(pkg, names) }
+        return "Abrindo a conversa com ${names.first()} no WhatsApp"
+    }
+
+    /** Escreve no campo do app aberto por baixo (ex.: a conversa do WhatsApp) e, se pedido, envia. */
+    fun writeHere(ctx: Context, a: JSONObject): String {
+        val s = LumeControlService.instance ?: run { LumeControlService.openPermissions(ctx); error("Ative “Controlar apps” em Configurações › Permissões.") }
+        val text = a.optString("texto").trim().ifBlank { error("O que eu escrevo?") }
+        val pkg = s.appBelow() ?: error("Não tem nenhum app aberto por baixo para eu escrever")
+        if (pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps) error("Esse app não está liberado. Libere em Configurações › Apps liberados.")
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        main.post { s.writeBelow(text) }
+        if (a.optBoolean("enviar", false)) { main.postDelayed({ s.sendBelow() }, 500); return "Escrevi e enviei: “$text”" }
+        return "Escrevi: “$text” — diga “envie” para mandar"
+    }
+
+    fun sendHere(ctx: Context): String {
+        val s = LumeControlService.instance ?: error("Ative “Controlar apps” em Configurações › Permissões.")
+        android.os.Handler(android.os.Looper.getMainLooper()).post { s.sendBelow() }
+        return "Enviando"
     }
 
     /** Ligação: pelo WhatsApp (vídeo ou voz), entrando no app; ou ligação normal pela agenda. */
