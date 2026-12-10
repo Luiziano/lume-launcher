@@ -1,6 +1,7 @@
 package com.lume.launcher.ui
 
 import android.content.Intent
+import androidx.compose.material.icons.filled.Lock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -76,7 +77,7 @@ import com.lume.launcher.data.Usage
 private enum class Page(val title: String) {
     Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
     Ai("Inteligência artificial"), Memory("Memória da Lume"), Voice("Lume por voz"), ScreenTime("Tempo de tela"),
-    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"),
+    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"),
 }
 
 @Composable
@@ -84,7 +85,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
     var page by rememberSaveable { mutableStateOf(Page.Main) }
     LaunchedEffect(vm.settingsPageRequest) {
-        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice }
+        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions }
         vm.settingsPageRequest = null
     }
     BackHandler(enabled = page != Page.Main) { page = Page.Main }
@@ -120,6 +121,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Page.Cleanup -> Scroll { CleanupPage(vm) }
                 Page.Updates -> Scroll { UpdatesPage(vm) }
                 Page.About -> Scroll { AboutPage() }
+                Page.Permissions -> Scroll { PermissionsPage() }
             }
         }
     }
@@ -179,6 +181,8 @@ private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
             Item(IconSparkles, Amber, "Inteligência artificial", if (vm.aiReady) "Ativada" else "Desativada") { go(Page.Ai) }
             Item(IconBulb, Color(0xFFFF4F8B), "Memória da Lume", "${vm.memories.size} coisas sobre você") { go(Page.Memory) }
             Item(MicIcon, Color(0xFFEF6C2F), "Lume por voz", "Chamar a Lume em qualquer tela") { go(Page.Voice) }
+            val missing = remember { permissionList(ctx).count { !it.ok() } }
+            Item(Icons.Default.Lock, Color(0xFF22A06B), "Permissões", if (missing == 0) "Tudo liberado" else "$missing para liberar", badge = missing > 0) { go(Page.Permissions) }
         }
         Group("Sistema") {
             Item(IconTimer, Success, "Tempo de tela", vm.usage?.let { "Hoje: " + Usage.format(it.today) } ?: "Ver uso do celular") { go(Page.ScreenTime) }
@@ -575,6 +579,108 @@ private fun VoiceRow(name: String, desc: String, selected: Boolean, onPick: () -
             Text(desc, color = C.muted, fontSize = 12.sp)
         }
         TextButton(onClick = onListen) { Text("▶ Ouvir") }
+    }
+}
+
+// ---------------- Permissões ----------------
+
+private class Perm(val title: String, val why: String, val runtime: String? = null, val ok: () -> Boolean, val open: () -> Unit)
+
+private fun permissionList(ctx: android.content.Context): List<Perm> {
+    fun granted(p: String) = ctx.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val pkgUri = android.net.Uri.parse("package:" + ctx.packageName)
+    val list = mutableListOf(
+        Perm("Controlar apps (Acessibilidade)", "Entrar no WhatsApp, procurar a pessoa, abrir a conversa e escrever a mensagem por você.",
+            ok = { com.lume.launcher.agent.LumeControlService.isEnabled(ctx) }, open = { com.lume.launcher.agent.LumeControlService.openSettings(ctx) }),
+        Perm("Microfone", "Ouvir quando você fala com a Lume e o “Lume” para chamar.", android.Manifest.permission.RECORD_AUDIO,
+            ok = { granted(android.Manifest.permission.RECORD_AUDIO) }, open = {}),
+        Perm("Aparecer sobre outros apps", "Abrir a janela da Lume por cima de qualquer app.",
+            ok = { com.lume.launcher.voice.Hotword.canOverlay(ctx) }, open = { com.lume.launcher.voice.Hotword.openOverlaySettings(ctx) }),
+        Perm("Assistente do celular", "Abrir a Lume segurando o botão de ligar ou o botão Início.",
+            ok = { com.lume.launcher.voice.Voice.isAssistant(ctx) }, open = { com.lume.launcher.voice.Voice.openAssistantSettings(ctx) }),
+        Perm("Tela inicial padrão", "A Lume como a tela principal do celular.",
+            ok = { isDefaultLauncher(ctx) }, open = { open(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }),
+        Perm("Contatos", "Achar pessoas da agenda para SMS e ligações.", android.Manifest.permission.READ_CONTACTS,
+            ok = { granted(android.Manifest.permission.READ_CONTACTS) }, open = {}),
+        Perm("Acesso ao uso", "Tempo de tela e apps parados na Limpeza.",
+            ok = { Usage.hasAccess(ctx) }, open = { Usage.openSettings(ctx) }),
+        Perm("Instalar atualizações", "Atualizar a Lume sozinha quando sair versão nova.",
+            ok = { ctx.packageManager.canRequestPackageInstalls() },
+            open = { open(ctx, Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri)) }),
+        Perm("Funcionar em segundo plano", "Não deixar a economia de bateria desligar o “Lume” e os avisos da rotina.",
+            ok = { ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) },
+            open = { open(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)) }),
+    )
+    if (android.os.Build.VERSION.SDK_INT >= 33) list.add(2, Perm("Notificações", "Avisos da rotina, lembretes e do “Lume” ligado.",
+        android.Manifest.permission.POST_NOTIFICATIONS, ok = { granted(android.Manifest.permission.POST_NOTIFICATIONS) }, open = {}))
+    return list
+}
+
+@Composable
+private fun PermissionsPage() {
+    val ctx = LocalContext.current
+    val perms = remember { permissionList(ctx) }
+    var tick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { tick++ }
+    val states = remember(tick) { perms.map { it.ok() } }
+    val done = states.count { it }
+    fun request(p: Perm) { if (p.runtime != null) ask.launch(arrayOf(p.runtime)) else p.open() }
+    fun next() {
+        val runtimeMissing = perms.filterIndexed { i, p -> p.runtime != null && !states[i] }.mapNotNull { it.runtime }
+        if (runtimeMissing.isNotEmpty()) ask.launch(runtimeMissing.toTypedArray())
+        else perms.filterIndexed { i, _ -> !states[i] }.firstOrNull()?.open?.invoke()
+    }
+
+    Card {
+        Text(if (done == perms.size) "✓ Tudo liberado!" else "$done de ${perms.size} liberadas", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.material3.LinearProgressIndicator(progress = { done / perms.size.toFloat() }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        Note("Aqui estão todas as permissões para a Lume fazer o que você pede no celular. Toque em cada uma, libere e volte: a lista atualiza sozinha.")
+        if (done < perms.size) {
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = ::next) { Text("Liberar a próxima") }
+        }
+    }
+    perms.forEachIndexed { i, p ->
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(C.card)
+                .clickable { request(p) }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(if (states[i]) Success.copy(alpha = 0.2f) else Warn.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Text(if (states[i]) "✓" else "!", color = if (states[i]) Success else Warn, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(p.title, color = C.text, fontSize = 15.sp)
+                Text(p.why, color = C.muted, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            if (!states[i]) Text("Liberar", color = C.accentText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+
+    val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+    var auto by remember { mutableStateOf(prefs.autoSend) }
+    Card("Mensagens no WhatsApp") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Enviar sem perguntar", color = C.text)
+                Note(if (auto) "A Lume escreve e já envia." else "A Lume escreve e mostra um botão “Enviar” para você confirmar.")
+            }
+            androidx.compose.material3.Switch(checked = auto, onCheckedChange = { auto = it; prefs.autoSend = it })
+        }
+        Spacer(Modifier.height(8.dp))
+        Note("Apps que a Lume pode controlar: WhatsApp e WhatsApp Business. Ela só age quando você pede, e nunca digita senhas nem mexe em pagamentos.")
+    }
+    Card("Não consegue ativar “Controlar apps”?") {
+        Note("No Android 13 ou mais novo, apps instalados fora da Play Store vêm com essa opção bloqueada. Para liberar:\n1. Toque no botão abaixo (abre as informações da Lume).\n2. Toque nos três pontinhos ⋮ no canto de cima.\n3. Toque em “Permitir configurações restritas” e confirme.\n4. Volte aqui e ative “Controlar apps”.")
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }) {
+            Text("Abrir informações da Lume")
+        }
     }
 }
 

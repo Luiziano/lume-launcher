@@ -32,7 +32,7 @@ object Actions {
         {"tipo":"volume","nivel":50,"canal":"midia"}   (canal: midia, toque ou alarme; nivel de 0 a 100)
         {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas simples: ${Wallpapers.names()}; ou um id da biblioteca)
         {"tipo":"evento","titulo":"Dentista","inicio":"2026-12-10T14:00","fim":"2026-12-10T15:00","local":""}
-        {"tipo":"mensagem","app":"whatsapp","contato":"Mãe","texto":"Vou chegar às 20h"}   (abre a conversa com o contato JÁ COM O TEXTO ESCRITO; o usuário confere e toca em enviar. app: whatsapp, sms, telegram ou outro app de mensagem. contato = nome como está na agenda; pode passar alternativas com "|" usando a memória, ex.: "Mãe|Ana Souza"; ou use "numero" no lugar)
+        {"tipo":"mensagem","app":"whatsapp","contato":"Mãe","texto":"Vou chegar às 20h"}   (no WhatsApp: entra no app, procura o contato na lista do WhatsApp, abre a conversa e escreve; envia com a confirmação do usuário. app: whatsapp, sms, telegram ou outro app de mensagem. contato = nome da pessoa como está no WhatsApp; pode passar alternativas com "|" usando a memória, ex.: "Mãe|Ana Souza"; ou use "numero" no lugar)
         {"tipo":"ligar","numero":"11999999999"}
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
         {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}

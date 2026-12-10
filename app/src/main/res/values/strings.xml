@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Lume</string>
+    <string name="control_name">Lume: fazer coisas nos apps</string>
+    <string name="control_description">Deixa a Lume entrar no WhatsApp quando você pede, procurar a pessoa na lista do próprio WhatsApp, abrir a conversa e escrever a mensagem. Ela só age quando você pede e nunca digita senhas nem mexe em pagamentos.</string>
 </resources>

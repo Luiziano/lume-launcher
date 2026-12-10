@@ -1,0 +1,250 @@
+package com.lume.launcher.agent
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.Normalizer
+
+/**
+ * "Mãos" da Lume: com a Acessibilidade ligada, ela entra no WhatsApp, procura a pessoa
+ * na lista do próprio WhatsApp, abre a conversa, escreve e (com a sua confirmação) envia.
+ * Só age quando você pede, e só nos apps da lista [ALLOWED].
+ */
+class LumeControlService : AccessibilityService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var job: Job? = null
+    private var card: View? = null
+
+    override fun onServiceConnected() { instance = this }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+    override fun onDestroy() { instance = null; hideCard(); scope.cancel(); super.onDestroy() }
+    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+
+    // ---------------- WhatsApp ----------------
+
+    fun whatsapp(pkg: String, names: List<String>, text: String, autoSend: Boolean) {
+        job?.cancel()
+        job = scope.launch {
+            try { runWhatsapp(pkg, names, text, autoSend) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no WhatsApp"}", done = true) }
+        }
+    }
+
+    private suspend fun runWhatsapp(pkg: String, names: List<String>, text: String, autoSend: Boolean) {
+        val who = names.first()
+        showCard("Abrindo o WhatsApp…")
+        val launch = packageManager.getLaunchIntentForPackage(pkg) ?: error("O WhatsApp não está instalado")
+        startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        waitFor(10_000) { root(pkg) } ?: error("O WhatsApp não abriu")
+        delay(900)
+
+        showCard("Procurando “$who” no WhatsApp…")
+        val chosen = findChat(pkg, names) ?: error("Não achei “$who” no WhatsApp. Como a pessoa está salva lá?")
+        click(chosen.second)
+
+        // Espera a conversa abrir de verdade: o campo de mensagem aparece e a busca some.
+        val entry = waitFor(7_000) { root(pkg)?.let { r -> chatEntry(r, pkg) } }
+            ?: error("Toquei em ${chosen.first}, mas a conversa não abriu")
+        showCard("Escrevendo para ${chosen.first}…")
+        entry.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        setText(entry, text)
+        delay(600)
+        val written = root(pkg)?.let { chatEntry(it, pkg) }?.text?.toString().orEmpty()
+        if (written.isBlank() || written == entryHint) error("Não consegui escrever a mensagem no WhatsApp")
+
+        if (autoSend) { send(pkg, chosen.first) }
+        else showCard("Mensagem escrita para ${chosen.first}.", actionLabel = "Enviar", onAction = { scope.launch { send(pkg, chosen.first) } })
+    }
+
+    private suspend fun send(pkg: String, name: String) {
+        val btn = waitFor(3_000) { root(pkg)?.let { r -> byId(r, pkg, "send") ?: byDesc(r, listOf("enviar", "send")) } }
+            ?.takeIf { root(pkg)?.let { r -> chatEntry(r, pkg) } != null }
+            ?: run { showCard("⚠️ Não achei o botão de enviar. Toque nele você mesmo.", done = true); return }
+        click(btn)
+        showCard("✓ Enviada para $name", done = true)
+    }
+
+    /** Abre a busca do WhatsApp e tenta cada forma do nome até achar a conversa/contato. */
+    private suspend fun findChat(pkg: String, names: List<String>): Pair<String, AccessibilityNodeInfo>? {
+        val search = waitFor(6_000) { root(pkg)?.let { r ->
+            byId(r, pkg, "menuitem_search") ?: byId(r, pkg, "my_search_bar") ?: byId(r, pkg, "search_bar")
+                ?: byDesc(r, listOf("pesquisar", "search", "buscar"))
+        } } ?: error("Não achei a busca do WhatsApp")
+        click(search)
+        val queries = names.flatMap { Messaging.queryForms(it) }.distinct()
+        for (q in queries) {
+            val field = waitFor(4_000) { root(pkg)?.let { r -> byId(r, pkg, "search_input") ?: editables(r).firstOrNull() } } ?: error("Não consegui digitar na busca")
+            setText(field, q)
+            delay(1_300)
+            val r = root(pkg) ?: continue
+            val fieldBottom = Rect().also { field.refresh(); field.getBoundsInScreen(it) }.bottom
+            val candidates = textNodes(r).filter { n ->
+                val b = Rect().also { n.getBoundsInScreen(it) }
+                b.top >= fieldBottom - 4 && !n.isEditable && n.text!!.toString().let { t -> t.length in 1..60 && norm(t) !in HEADERS }
+            }
+            val scored = candidates.map { it to Messaging.score(Messaging.cleanName(it.text.toString()), Messaging.cleanName(q)) }.filter { it.second >= 60 }
+            val best = scored.maxOfOrNull { it.second } ?: continue
+            val top = scored.filter { it.second == best }
+            val distinct = top.map { it.first.text.toString().trim() }.distinct()
+            if (distinct.size > 1 && best < 100) error("Achei mais de uma pessoa no WhatsApp: ${distinct.take(4).joinToString()}. Qual delas?")
+            val node = top.first().first
+            return node.text.toString().trim() to (clickableParent(node) ?: node)
+        }
+        return null
+    }
+
+    private var entryHint: String? = null
+
+    /** Campo de escrever da conversa (nunca o campo da busca). */
+    private fun chatEntry(r: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
+        val searchOpen = byId(r, pkg, "search_input") != null || byId(r, pkg, "search_src_text") != null
+        val n = byId(r, pkg, "entry")
+            ?: if (searchOpen) null else editables(r).lastOrNull { e ->
+                val hint = (e.hintText ?: "").toString().lowercase()
+                hint.contains("mensagem") || hint.contains("message") || hint.isBlank()
+            }
+        entryHint = n?.hintText?.toString()
+        return n
+    }
+
+    // ---------------- Ajudantes de tela ----------------
+
+    private fun root(pkg: String): AccessibilityNodeInfo? =
+        windows.mapNotNull { runCatching { it.root }.getOrNull() }.firstOrNull { it.packageName == pkg }
+            ?: rootInActiveWindow?.takeIf { it.packageName == pkg }
+
+    private suspend fun <T> waitFor(ms: Long, find: () -> T?): T? {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) { runCatching(find).getOrNull()?.let { return it }; delay(250) }
+        return null
+    }
+
+    private fun byId(r: AccessibilityNodeInfo, pkg: String, id: String) =
+        r.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull { it.isVisibleToUser }
+
+    private fun byDesc(r: AccessibilityNodeInfo, words: List<String>): AccessibilityNodeInfo? =
+        all(r).firstOrNull { n -> n.isVisibleToUser && n.contentDescription?.let { d -> norm(d.toString()).let { s -> words.any { s == it || s.startsWith("$it ") } } } == true }
+
+    private fun editables(r: AccessibilityNodeInfo) = all(r).filter { it.isEditable && it.isVisibleToUser }
+    private fun textNodes(r: AccessibilityNodeInfo) = all(r).filter { it.isVisibleToUser && !it.text.isNullOrBlank() }
+
+    private fun all(r: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>(); val stack = ArrayDeque(listOf(r))
+        while (stack.isNotEmpty() && out.size < 3000) {
+            val n = stack.removeLast(); out += n
+            for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.addLast(it) }
+        }
+        return out
+    }
+
+    private fun clickableParent(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var p: AccessibilityNodeInfo? = n
+        repeat(8) { if (p?.isClickable == true) return p; p = p?.parent }
+        return null
+    }
+
+    private fun click(n: AccessibilityNodeInfo) {
+        val target = clickableParent(n) ?: n
+        val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!ok) {
+            // Toque de dedo de verdade no meio do item (escondendo o cartão para não ficar na frente).
+            card?.visibility = View.INVISIBLE
+            scope.launch { delay(400); card?.visibility = View.VISIBLE }
+            val b = Rect().also { n.getBoundsInScreen(it) }
+            val path = android.graphics.Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
+            dispatchGesture(android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null)
+        }
+    }
+
+    private fun setText(n: AccessibilityNodeInfo, text: String) {
+        n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        })
+    }
+
+    // ---------------- Cartão flutuante ----------------
+
+    private fun showCard(msg: String, done: Boolean = false, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        hideCard()
+        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(10), dp(12))
+            background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(0xF01C1D24.toInt()) }
+            elevation = dp(8).toFloat()
+        }
+        box.addView(TextView(this).apply { text = "●"; setTextColor(0xFFFFB020.toInt()); textSize = 14f; setPadding(0, 0, dp(10), 0) })
+        box.addView(TextView(this).apply { text = msg; setTextColor(0xFFFFFFFF.toInt()); textSize = 15f },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        fun button(label: String, primary: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 14f; setPadding(dp(14), dp(8), dp(14), dp(8))
+            setTextColor(if (primary) 0xFF1A1300.toInt() else 0xFFFFFFFF.toInt())
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(if (primary) 0xFFFFB020.toInt() else 0x22FFFFFF) }
+            setOnClickListener { click() }
+        }.also { box.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }) }
+        if (actionLabel != null && onAction != null) {
+            button("Agora não", false) { hideCard() }
+            button(actionLabel, true) { onAction() }
+        } else if (!done) button("Parar", false) { job?.cancel(); hideCard() }
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM; y = dp(96); horizontalMargin = 0.03f }
+        runCatching { getSystemService(WindowManager::class.java).addView(box, lp); card = box }
+        if (done) scope.launch { delay(4_000); if (card === box) hideCard() }
+    }
+
+    private fun hideCard() {
+        card?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        card = null
+    }
+
+    companion object {
+        @Volatile var instance: LumeControlService? = null
+        val ALLOWED = listOf("com.whatsapp", "com.whatsapp.w4b")
+        private val HEADERS = setOf("conversas", "chats", "contatos", "contacts", "mensagens", "messages", "outros contatos",
+            "other contacts", "fotos", "photos", "links", "videos", "documentos", "gifs", "audio", "nao lidas", "unread",
+            "grupos", "groups", "comunidades", "canais", "channels", "pesquisar", "search")
+
+        fun isEnabled(ctx: Context): Boolean {
+            val me = ComponentName(ctx, LumeControlService::class.java).flattenToString()
+            return Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                ?.split(':')?.any { it.equals(me, true) } == true
+        }
+
+        fun openSettings(ctx: Context) {
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+
+        private fun norm(s: String) = Normalizer.normalize(s.lowercase().trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+    }
+}

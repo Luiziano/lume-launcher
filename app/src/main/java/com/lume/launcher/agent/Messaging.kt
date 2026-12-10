@@ -26,6 +26,23 @@ object Messaging {
         val who = a.optString("contato").trim()
         val rawNumber = a.optString("numero").filter { it.isDigit() || it == '+' }
 
+        // WhatsApp: entra no próprio app, procura na lista dele, abre a conversa e escreve.
+        if ((app.startsWith("whats") || app.startsWith("zap")) && who.isNotBlank() && rawNumber.isBlank()) {
+            if (text.isBlank()) error("Qual é a mensagem?")
+            val pkg = LumeControlService.ALLOWED.firstOrNull { installed(ctx, it) } ?: error("O WhatsApp não está instalado")
+            val service = LumeControlService.instance
+            if (service == null) {
+                ctx.startActivity(Intent(ctx, com.lume.launcher.MainActivity::class.java)
+                    .putExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN, "permissoes").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                error("Para eu entrar no WhatsApp e escrever, ative “Controlar apps” em Configurações › Permissões (abri a tela para você). Não escrevi nada ainda.")
+            }
+            val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
+            val auto = com.lume.launcher.data.Prefs(ctx).autoSend
+            android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsapp(pkg, names, text, auto) }
+            return "Entrando no WhatsApp para escrever para ${names.first()} — acompanhe na tela" +
+                if (auto) "; eu envio quando terminar" else "; no fim eu pergunto se pode enviar"
+        }
+
         val contact: Contact? = when {
             rawNumber.count { it.isDigit() } >= 8 -> Contact(who.ifBlank { rawNumber }, rawNumber)
             who.filter { it.isDigit() }.length >= 8 && who.none { it.isLetter() } -> Contact(who, who)
@@ -93,7 +110,7 @@ object Messaging {
         } }
         if (all.isEmpty()) error("Não achei nenhum contato com telefone no celular")
 
-        val queries = query.split("|").map { clean(it) }.filter { it.isNotBlank() }.flatMap { aliases(it) }.distinct()
+        val queries = query.split("|").map { clean(it) }.filter { it.isNotBlank() }.flatMap { aliases(it) }.map { clean(it) }.distinct()
         val scored = all.map { c -> c to queries.maxOf { score(norm(c.name), it) } }.filter { it.second > 0 }
         val best = scored.maxOfOrNull { it.second } ?: error("Não achei “${query.substringBefore("|")}” nos seus contatos. Como está salvo na agenda?")
         val top = scored.filter { it.second == best }.map { it.first }.distinctBy { norm(it.name) }
@@ -101,7 +118,16 @@ object Messaging {
         return top.first()
     }
 
-    private fun score(name: String, q: String): Int {
+    /** Formas de procurar um nome (o original e apelidos de família: mãe → mamãe, mainha…). */
+    fun queryForms(raw: String): List<String> {
+        val c = clean(raw)
+        val shown = raw.trim().replace(Regex("""^(?i)(minha|meu|a|o|pra|para|pro)\s+"""), "")
+        return (listOf(shown) + aliases(c)).filter { it.isNotBlank() }.distinctBy { norm(it) }
+    }
+
+    fun cleanName(s: String) = clean(s)
+
+    fun score(name: String, q: String): Int {
         val words = name.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
         val qWords = q.split(" ").filter { it.isNotBlank() }
         return when {
@@ -115,13 +141,14 @@ object Messaging {
     }
 
     private val FAMILY = listOf(
-        setOf("mae", "mamae", "mainha", "mami", "mom"), setOf("pai", "papai", "painho", "papi", "dad"),
-        setOf("vo", "vovo", "avo"), setOf("irma", "mana", "maninha"), setOf("irmao", "mano", "maninho"),
-        setOf("esposa", "mulher", "amor", "vida"), setOf("marido", "esposo", "amor", "vida"),
-        setOf("tia", "titia"), setOf("tio", "titio"), setOf("filha"), setOf("filho"),
+        listOf("Mãe", "Mamãe", "Mainha", "Mami", "Mom"), listOf("Pai", "Papai", "Painho", "Papi", "Dad"),
+        listOf("Vó", "Vovó", "Avó"), listOf("Vô", "Vovô", "Avô"), listOf("Irmã", "Mana", "Maninha"), listOf("Irmão", "Mano", "Maninho"),
+        listOf("Esposa", "Amor", "Vida"), listOf("Marido", "Esposo", "Amor", "Vida"),
+        listOf("Tia", "Titia"), listOf("Tio", "Titio"), listOf("Filha"), listOf("Filho"),
     )
 
-    private fun aliases(q: String): List<String> = listOf(q) + FAMILY.filter { q in it }.flatten().filter { it != q }
+    /** Formas com acento (para digitar na busca do app); compara sem acento. */
+    private fun aliases(q: String): List<String> = listOf(q) + FAMILY.filter { g -> g.any { norm(it) == q } }.flatten().filter { norm(it) != q }
 
     private fun clean(s: String) = norm(s).replace(Regex("^(minha|meu|a|o|pra|para|pro)\\s+"), "").replace(Regex("[^a-z0-9 ]"), " ")
         .replace(Regex("\\s+"), " ").trim()

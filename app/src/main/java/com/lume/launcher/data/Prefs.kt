@@ -80,4 +80,9 @@ class Prefs(context: Context) {
     var hotword: Boolean
         get() = sp.getBoolean("hotword", false)
         set(v) = sp.edit().putBoolean("hotword", v).apply()
+
+    /** A Lume toca em "enviar" sozinha, sem perguntar, depois de escrever a mensagem. */
+    var autoSend: Boolean
+        get() = sp.getBoolean("auto_send", false)
+        set(v) = sp.edit().putBoolean("auto_send", v).apply()
 }
