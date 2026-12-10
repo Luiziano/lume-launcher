@@ -12,6 +12,7 @@ import com.lume.launcher.agent.Actions
 import com.lume.launcher.ai.Gemini
 import com.lume.launcher.cloud.Cloud
 import com.lume.launcher.data.AppEntry
+import com.lume.launcher.data.DrawerLook
 import com.lume.launcher.data.Apps
 import com.lume.launcher.data.Chat
 import com.lume.launcher.data.ChatMessage
@@ -48,6 +49,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf(if (prefs.accountEmail == null && !prefs.skippedLogin) Screen.Login else Screen.Home)
     var apps by mutableStateOf<List<AppEntry>>(emptyList())
         private set
+    var drawerLook by mutableStateOf(prefs.drawerLook)
+        private set
+    fun updateDrawerLook(l: DrawerLook) { drawerLook = l; prefs.drawerLook = l }
+    var launchStats by mutableStateOf(com.lume.launcher.data.LaunchStats.load(app))
+        private set
+    fun recordLaunch(a: AppEntry) { launchStats = com.lume.launcher.data.LaunchStats.record(getApplication(), a.key) }
     var favorites by mutableStateOf(prefs.favorites)
         private set
     val messages = mutableStateListOf<ChatMessage>()

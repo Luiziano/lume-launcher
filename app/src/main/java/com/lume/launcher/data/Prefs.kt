@@ -135,4 +135,9 @@ class Prefs(context: Context) {
     /** Chaves das outras IAs (NVIDIA, Mistral, Cohere, Cloudflare…), guardadas só no celular. */
     fun aiKey(name: String): String = sp.getString("ai_key_$name", "") ?: ""
     fun setAiKey(name: String, v: String) = sp.edit().putString("ai_key_$name", v.trim()).apply()
+
+    /** Visual da lista de apps (estilo, colunas, tamanho dos ícones…). */
+    var drawerLook: DrawerLook
+        get() = DrawerLook.fromJson(sp.getString("drawer_look", null))
+        set(v) = sp.edit().putString("drawer_look", v.toJson()).apply()
 }

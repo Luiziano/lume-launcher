@@ -58,6 +58,9 @@ private val LightPalette = LumeColors(
 
 val LocalLume = staticCompositionLocalOf { DarkPalette }
 
+/** Paleta clara ou escura, para telas que deixam escolher o tema por conta própria (ex.: lista de apps). */
+fun lumePalette(dark: Boolean): LumeColors = if (dark) DarkPalette else LightPalette
+
 /** Atalho para as cores do tema atual: C.text, C.glass… */
 val C: LumeColors
     @Composable @ReadOnlyComposable get() = LocalLume.current

@@ -75,7 +75,7 @@ import com.lume.launcher.data.Usage
 
 /** Páginas das configurações, como no app Ajustes do celular. */
 private enum class Page(val title: String) {
-    Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
+    Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"), AppList("Lista de apps"),
     Ai("Inteligência artificial"), Memory("Memória da Lume"), Voice("Lume por voz"), ScreenTime("Tempo de tela"),
     Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"), AllowedApps("Privacidade e aprendizado"),
 }
@@ -85,7 +85,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
     var page by rememberSaveable { mutableStateOf(Page.Main) }
     LaunchedEffect(vm.settingsPageRequest) {
-        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions; "apps_liberados" -> page = Page.AllowedApps; "ia" -> page = Page.Ai }
+        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions; "apps_liberados" -> page = Page.AllowedApps; "lista_apps" -> page = Page.AppList; "ia" -> page = Page.Ai }
         vm.settingsPageRequest = null
     }
     BackHandler(enabled = page != Page.Main) { page = Page.Main }
@@ -113,6 +113,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Page.Account -> Scroll { AccountPage(vm, onPickAccount) }
                 Page.Wallpapers -> WallpaperLibraryScreen(vm)
                 Page.HomeScreen -> Scroll { HomePage() }
+                Page.AppList -> Scroll { AppListPage(vm) }
                 Page.Ai -> Scroll { AiPage(vm) }
                 Page.Memory -> Scroll { MemoryPage(vm) }
                 Page.ScreenTime -> Scroll { ScreenTimePage(vm) }
@@ -176,6 +177,7 @@ private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
 
         Group("Personalização") {
             Item(IconImage, Color(0xFF8E5CF7), "Papel de parede", "Biblioteca de papéis de parede") { go(Page.Wallpapers) }
+            Item(IconGrid, Color(0xFF10B981), "Lista de apps", vm.drawerLook.style.title) { go(Page.AppList) }
             Item(Icons.Default.Home, Color(0xFF2F80ED), "Tela inicial", if (isDefault) "A Lume é a sua tela inicial" else "Não é a tela padrão") { go(Page.HomeScreen) }
         }
         Group("Lume") {
@@ -238,6 +240,91 @@ private fun Card(title: String? = null, content: @Composable ColumnScope.() -> U
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(20.dp)).background(C.card).padding(16.dp)) {
         if (title != null) { Text(title, color = C.accentText, fontWeight = FontWeight.Medium); Spacer(Modifier.height(8.dp)) }
         content()
+    }
+}
+
+@Composable
+private fun AppListPage(vm: LumeViewModel) {
+    val look = vm.drawerLook
+    fun set(l: com.lume.launcher.data.DrawerLook) = vm.updateDrawerLook(l)
+    val style = look.style
+
+    Card("Estilo") {
+        com.lume.launcher.data.DrawerStyle.entries.forEach { st ->
+            val sel = st == style
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (sel) Amber.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { set(look.copy(style = st)) }.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.RadioButton(selected = sel, onClick = { set(look.copy(style = st)) })
+                Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                    Text(st.title + if (st == com.lume.launcher.data.DrawerStyle.LIST) "  · padrão" else "", color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(st.desc, color = C.muted, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Note("Para ver, volte para a tela inicial e deslize para cima.")
+    }
+
+    Card("Ícones e nomes") {
+        Choice("Tamanho dos ícones", listOf(0 to "Pequeno", 1 to "Médio", 2 to "Grande"), look.iconSize) { set(look.copy(iconSize = it)) }
+        Choice("Espaçamento", listOf(0 to "Compacto", 1 to "Normal", 2 to "Arejado"), look.spacing) { set(look.copy(spacing = it)) }
+        if (style == com.lume.launcher.data.DrawerStyle.GRID)
+            Choice("Colunas", listOf(3 to "3", 4 to "4", 5 to "5"), look.columns) { set(look.copy(columns = it)) }
+        if (style == com.lume.launcher.data.DrawerStyle.GRID)
+            Toggle("Abas de categoria no topo", look.tabs) { set(look.copy(tabs = it)) }
+        if (style == com.lume.launcher.data.DrawerStyle.LIST) {
+            Toggle("Mostrar ícones na lista", look.listIcons) { set(look.copy(listIcons = it)) }
+            Toggle("Lista em cartões (estilo iPhone)", look.listCards) { set(look.copy(listCards = it)) }
+        } else if (style == com.lume.launcher.data.DrawerStyle.GRID || style == com.lume.launcher.data.DrawerStyle.FLOW)
+            Toggle("Mostrar nomes dos apps", look.showNames) { set(look.copy(showNames = it)) }
+    }
+
+    Card("Organização") {
+        Choice("Ordem", listOf("az" to "A–Z", "uso" to "Mais usados"), look.sort) { set(look.copy(sort = it)) }
+        if (style == com.lume.launcher.data.DrawerStyle.LIST)
+            Choice("Agrupar", listOf("nenhum" to "Nenhum", "letra" to "Por letra", "categoria" to "Categoria"), look.group) { set(look.copy(group = it)) }
+        else if (style == com.lume.launcher.data.DrawerStyle.GRID || style == com.lume.launcher.data.DrawerStyle.BLOCKS)
+            Choice("Agrupar", listOf("nenhum" to "Nenhum", "categoria" to "Categoria"), if (look.group == "categoria") "categoria" else "nenhum") { set(look.copy(group = it)) }
+        else Note(if (style == com.lume.launcher.data.DrawerStyle.FLOW) "O Essential Flow já agrupa por categoria e mostra os recentes no topo." else "As pastas já agrupam os apps por categoria.")
+        if (look.sort == "uso") { Spacer(Modifier.height(6.dp)); Note("“Mais usados” aprende com os apps que você abre pela Lume.") }
+    }
+
+    Card("Aparência") {
+        Choice("Tema da lista", listOf("auto" to "Automático", "claro" to "Claro", "escuro" to "Escuro"), look.theme) { set(look.copy(theme = it)) }
+        Note("Automático segue o modo claro/escuro do celular.")
+    }
+
+    Spacer(Modifier.height(4.dp))
+    OutlinedButton(onClick = { set(com.lume.launcher.data.DrawerLook()) }, modifier = Modifier.fillMaxWidth()) { Text("Voltar ao padrão") }
+    Spacer(Modifier.height(24.dp))
+}
+
+/** Escolha em botões lado a lado (segmentado). */
+@Composable
+private fun <T> Choice(label: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    Text(label, color = C.text, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.text.copy(alpha = 0.07f)).padding(3.dp)) {
+        options.forEach { (id, t) ->
+            val sel = id == selected
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) Amber else Color.Transparent)
+                    .clickable { onPick(id) }.padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) { Text(t, color = if (sel) Color(0xFF1A1300) else C.text, fontSize = 13.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal) }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = value, onCheckedChange = onChange)
     }
 }
 
@@ -1032,6 +1119,10 @@ private fun isDefaultLauncher(ctx: android.content.Context) =
     ctx.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName == ctx.packageName
 
 private fun open(ctx: android.content.Context, i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+
+private val IconGrid: ImageVector by lazy {
+    svgIcon("Grid", "M4,4h4v4H4z M10,4h4v4h-4z M16,4h4v4h-4z M4,10h4v4H4z M10,10h4v4h-4z M16,10h4v4h-4z M4,16h4v4H4z M10,16h4v4h-4z M16,16h4v4h-4z")
+}
 
 private fun svgIcon(name: String, d: String): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(d).toNodes(), fill = SolidColor(Color.White)).build()

@@ -85,9 +85,11 @@ import com.lume.launcher.Screen
 import com.lume.launcher.data.AppCategory
 import com.lume.launcher.data.AppEntry
 import com.lume.launcher.data.Apps
+import com.lume.launcher.data.DrawerStyle
+import androidx.compose.runtime.CompositionLocalProvider
 import java.text.Normalizer
 
-private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
+internal fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 
 @Composable
 fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
@@ -107,7 +109,7 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
         val byCat = vm.apps.groupBy { it.category }
         AppCategory.ORDER.mapNotNull { c -> byCat[c]?.takeIf { it.isNotEmpty() }?.let { c to it } }
     }
-    fun launch(app: AppEntry) { Apps.launch(ctx, app); vm.screen = Screen.Home }
+    fun launch(app: AppEntry) { Apps.launch(ctx, app); vm.recordLaunch(app); vm.screen = Screen.Home }
     fun askLume() { vm.newChat(); vm.send(q); vm.screen = Screen.Chat }
 
     BackHandler(enabled = openFolder != null) { openFolder = null }
@@ -140,6 +142,10 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
         }
     }
 
+    val look = vm.drawerLook
+    val systemDark = C.dark
+    val dark = when (look.theme) { "claro" -> false; "escuro" -> true; else -> systemDark }
+    CompositionLocalProvider(LocalLume provides lumePalette(dark)) {
     val bg = if (C.dark) Color(0xFF0A0C19).copy(alpha = 0.72f) else Color(0xFFF2F2F7).copy(alpha = 0.82f)
     Box(
         Modifier.fillMaxSize().background(bg).onGloballyPositioned { rootSize = it.size }
@@ -167,6 +173,10 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
                 }),
                 shape = RoundedCornerShape(16.dp),
                 colors = TextFieldDefaults.colors(
+                    focusedTextColor = C.text, unfocusedTextColor = C.text,
+                    focusedPlaceholderColor = C.muted, unfocusedPlaceholderColor = C.muted,
+                    focusedLeadingIconColor = C.muted, unfocusedLeadingIconColor = C.muted,
+                    cursorColor = Amber,
                     focusedContainerColor = C.text.copy(alpha = 0.1f),
                     unfocusedContainerColor = C.text.copy(alpha = 0.1f),
                     focusedIndicatorColor = Color.Transparent,
@@ -189,8 +199,12 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
                     }
                     items(results, key = { it.key }) { app -> Box(Modifier.animateItem()) { AppRow(app) { launch(app) } } }
                 }
-            } else {
-                LazyVerticalGrid(
+            } else when (look.style) {
+                DrawerStyle.LIST -> EssentialList(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.GRID -> EssentialGrid(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.FLOW -> EssentialFlow(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.BLOCKS -> BigBlocks(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.FOLDERS -> LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 24.dp),
@@ -255,6 +269,7 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
             }
         }
     }
+    }
 }
 
 /**
@@ -262,7 +277,7 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
  * Lê o progresso só na fase de desenho, então não recompõe nada durante a animação.
  */
 @Composable
-private fun Cascade(index: Int, drawer: DrawerDrag, content: @Composable () -> Unit) {
+internal fun Cascade(index: Int, drawer: DrawerDrag, content: @Composable () -> Unit) {
     val start = index.coerceAtMost(8) * 0.045f
     Box(Modifier.graphicsLayer {
         val t = ((drawer.progress - start) / (1f - start)).coerceIn(0f, 1f)
@@ -374,7 +389,7 @@ private fun AppIconWithLabel(app: AppEntry, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit) {
+internal fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(text = { Text("Informações do app") }, onClick = { Apps.openInfo(ctx, app.pkg); onDismiss() })
