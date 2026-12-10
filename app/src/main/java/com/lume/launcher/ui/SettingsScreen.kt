@@ -354,6 +354,10 @@ private fun AiProvidersSection() {
                 Spacer(Modifier.height(6.dp))
                 Note(p.note)
                 Spacer(Modifier.height(8.dp))
+                if (p.keyName != "gemini" && com.lume.launcher.ai.Brain.embedded(p)) {
+                    Note("✓ A chave já vem dentro da Lume. Só preencha abaixo se quiser usar outra.")
+                    Spacer(Modifier.height(4.dp))
+                }
                 when (p.keyName) {
                     "gemini" -> Note(if (p.id == "gemma") "Usa a mesma chave do Gemini, que já vem na Lume." else if (com.lume.launcher.BuildConfig.GEMINI_API_KEY.isNotBlank()) "A chave do Gemini já vem dentro da Lume." else "Sem chave do Gemini nesta versão.")
                     "custom" -> {

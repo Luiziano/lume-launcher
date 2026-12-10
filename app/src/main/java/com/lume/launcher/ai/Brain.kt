@@ -91,16 +91,33 @@ object Brain {
             "gemini" -> BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }
             "groq" -> prefs.groqKey.ifBlank { BuildConfig.GROQ_API_KEY }
             "openrouter" -> prefs.openrouterKey.ifBlank { BuildConfig.OPENROUTER_API_KEY }
-            "nvidia", "mistral", "cohere", "cloudflare" -> prefs.aiKey(p.keyName)
+            "nvidia" -> prefs.aiKey("nvidia").ifBlank { BuildConfig.NVIDIA_API_KEY }
+            "mistral" -> prefs.aiKey("mistral").ifBlank { BuildConfig.MISTRAL_API_KEY }
+            "cohere" -> prefs.aiKey("cohere").ifBlank { BuildConfig.COHERE_API_KEY }
+            "cloudflare" -> prefs.aiKey("cloudflare").ifBlank { BuildConfig.CLOUDFLARE_API_TOKEN }
             "custom" -> prefs.customAiKey
             else -> ""
         }
     }
 
+    private fun cloudflareAccount(ctx: Context) = Prefs(ctx).aiKey("cloudflare_account").ifBlank { BuildConfig.CLOUDFLARE_ACCOUNT_ID }
+
+    /** A chave dessa IA já vem dentro do APK (pelos Secrets do GitHub). */
+    fun embedded(p: Provider): Boolean = when (p.keyName) {
+        "gemini" -> BuildConfig.GEMINI_API_KEY.isNotBlank()
+        "groq" -> BuildConfig.GROQ_API_KEY.isNotBlank()
+        "openrouter" -> BuildConfig.OPENROUTER_API_KEY.isNotBlank()
+        "nvidia" -> BuildConfig.NVIDIA_API_KEY.isNotBlank()
+        "mistral" -> BuildConfig.MISTRAL_API_KEY.isNotBlank()
+        "cohere" -> BuildConfig.COHERE_API_KEY.isNotBlank()
+        "cloudflare" -> BuildConfig.CLOUDFLARE_API_TOKEN.isNotBlank() && BuildConfig.CLOUDFLARE_ACCOUNT_ID.isNotBlank()
+        else -> false
+    }
+
     private fun usable(ctx: Context, p: Provider): Boolean {
         if (key(ctx, p).isBlank() || !isOn(ctx, p)) return false
         if (p.id == "custom") { val pr = Prefs(ctx); if (pr.customAiUrl.isBlank() || pr.customAiModel.isBlank()) return false }
-        if (p.id == "cloudflare" && Prefs(ctx).aiKey("cloudflare_account").isBlank()) return false
+        if (p.id == "cloudflare" && cloudflareAccount(ctx).isBlank()) return false
         return true
     }
 
@@ -174,7 +191,7 @@ object Brain {
             else -> {
                 val base = when (p.id) {
                     "custom" -> Prefs(ctx).customAiUrl
-                    "cloudflare" -> "https://api.cloudflare.com/client/v4/accounts/${Prefs(ctx).aiKey("cloudflare_account")}/ai/v1"
+                    "cloudflare" -> "https://api.cloudflare.com/client/v4/accounts/${cloudflareAccount(ctx)}/ai/v1"
                     else -> p.baseUrl
                 }
                 // Corta o histórico para caber nas cotas menores (Groq grátis: ~8 mil tokens por minuto).

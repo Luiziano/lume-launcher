@@ -43,6 +43,11 @@ android {
         // Chaves extras (opcionais) das outras IAs, mesma ideia: Secret no GitHub ou o arquivo do PC.
         buildConfigField("String", "GROQ_API_KEY", "\"${(secret("GROQ_API_KEY", "groqKey") ?: "").trim()}\"")
         buildConfigField("String", "OPENROUTER_API_KEY", "\"${(secret("OPENROUTER_API_KEY", "openrouterKey") ?: "").trim()}\"")
+        buildConfigField("String", "NVIDIA_API_KEY", "\"${(secret("NVIDIA_API_KEY", "nvidiaKey") ?: "").trim()}\"")
+        buildConfigField("String", "MISTRAL_API_KEY", "\"${(secret("MISTRAL_API_KEY", "mistralKey") ?: "").trim()}\"")
+        buildConfigField("String", "COHERE_API_KEY", "\"${(secret("COHERE_API_KEY", "cohereKey") ?: "").trim()}\"")
+        buildConfigField("String", "CLOUDFLARE_API_TOKEN", "\"${(secret("CLOUDFLARE_API_TOKEN", "cloudflareToken") ?: "").trim()}\"")
+        buildConfigField("String", "CLOUDFLARE_ACCOUNT_ID", "\"${(secret("CLOUDFLARE_ACCOUNT_ID", "cloudflareAccount") ?: "").trim()}\"")
     }
 
     signingConfigs {
