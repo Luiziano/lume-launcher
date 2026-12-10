@@ -140,4 +140,9 @@ class Prefs(context: Context) {
     var drawerLook: DrawerLook
         get() = DrawerLook.fromJson(sp.getString("drawer_look", null))
         set(v) = sp.edit().putString("drawer_look", v.toJson()).apply()
+
+    /** Como a pessoa montou a tela inicial (widgets, posições, estilo). */
+    var homeLayout: HomeLayout
+        get() = HomeLayout.fromJson(sp.getString("home_layout", null))
+        set(v) = sp.edit().putString("home_layout", v.toJson()).apply()
 }

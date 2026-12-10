@@ -30,10 +30,29 @@ class MainActivity : ComponentActivity() {
         )
         openFrom(intent)
         setContent {
+            // Esconder a barra de cima (hora, bateria…) na tela inicial, se a pessoa escolheu.
+            val hideBar = vm.homeLayout.hideStatusBar && (vm.screen == Screen.Home || vm.screen == Screen.Drawer)
+            androidx.compose.runtime.LaunchedEffect(hideBar) {
+                val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                if (hideBar) {
+                    c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    c.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                } else c.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+            }
             LumeTheme {
                 LumeRoot(vm, onPickAccount = ::pickAccount, onVoice = ::startVoice)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.lume.launcher.ui.LumeWidgets.start(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.lume.launcher.ui.LumeWidgets.stop(this)
     }
 
     override fun onResume() {

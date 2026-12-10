@@ -1,6 +1,15 @@
 package com.lume.launcher.ui
 
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
@@ -70,158 +79,130 @@ fun HomeScreen(
     vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabled: Boolean = true,
     pager: DrawerDrag? = null, pagerEnabled: Boolean = true,
 ) {
+    val layout = vm.homeLayout
+    val editing = vm.editingHome
+    // Relógio: atualiza a cada segundo só se algum widget mostra segundos.
+    val needSeconds = layout.items.any { it.type == com.lume.launcher.data.WidgetType.CLOCK && (it.variant == 2 || it.variant == 3) }
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(needSeconds) {
         while (true) {
             now = LocalDateTime.now()
-            delay(60_000 - System.currentTimeMillis() % 60_000)
+            val ms = System.currentTimeMillis()
+            delay(if (needSeconds) 1000 - ms % 1000 else 60_000 - ms % 60_000)
         }
     }
     var usageDialog by remember { mutableStateOf(false) }
+    var noteFor by remember { mutableStateOf<String?>(null) }
     val onWall = rememberOnWallpaper()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    fun startEdit() { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); vm.editingHome = true }
 
-    Box(
-        Modifier.fillMaxSize()
-            .background(C.scrim)
-            // Dois toques em qualquer lugar vazio da tela abrem as configurações.
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { vm.screen = Screen.Settings }) }
-            // Arrastar para cima puxa a gaveta junto com o dedo.
-            .draggable(
-                state = rememberDraggableState { drawer.drag(it) },
-                orientation = Orientation.Vertical,
-                enabled = enabled,
-                onDragStopped = { v -> drawer.release(v) }
-            )
-            // Arrastar para o lado leva para a Rotina.
-            .then(
-                if (pager != null) Modifier.draggable(
-                    state = rememberDraggableState { pager.drag(it) },
-                    orientation = Orientation.Horizontal,
-                    enabled = pagerEnabled,
-                    onDragStopped = { v -> pager.release(v) }
-                ) else Modifier
-            )
-            .systemBarsPadding()
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
-            Spacer(Modifier.height(12.dp))
-            UpdateBanner(vm)
-            AnimatedVisibility(vm.showSettingsHint, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                Text(
-                    "Dica: toque duas vezes na tela para abrir as configurações",
-                    color = C.text, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(C.glass)
-                        .clickable { vm.dismissSettingsHint() }.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+    BackHandler(enabled = editing) { vm.editingHome = false }
+
+    // Rolar os widgets até o fim e continuar puxando para cima abre a gaveta.
+    val toDrawer = remember(drawer, enabled, editing) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (!enabled || editing || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y < 0f || drawer.progress > 0f) { drawer.drag(available.y); return available }
+                return Offset.Zero
             }
-
-            Spacer(Modifier.weight(0.35f))
-
-            // Relógio grande, como na tela de bloqueio do iPhone.
-            Text(
-                now.format(DateTimeFormatter.ofPattern("HH:mm")),
-                color = onWall, fontSize = 80.sp, fontWeight = FontWeight.Light,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-            Text(
-                now.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ptBR)),
-                color = onWall.copy(alpha = 0.85f), fontSize = 16.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-
-            Spacer(Modifier.height(36.dp))
-
-            // Dois widgets quadrados lado a lado.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                GreetingWidget(now, vm.firstName, Modifier.weight(1f))
-                UsageWidget(vm, Modifier.weight(1f)) { usageDialog = true }
-            }
-            Spacer(Modifier.height(14.dp))
-            NextRoutinePill(vm, now)
-
-            Spacer(Modifier.weight(1f))
-
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                    .background(C.glass)
-                    .border(0.5.dp, C.glassBorder, RoundedCornerShape(26.dp))
-                    .clickable { vm.newChat(); vm.screen = Screen.Chat }
-                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(Amber))
-                Spacer(Modifier.width(10.dp))
-                Text("Pergunte à Lume", color = C.muted, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                IconButton(onClick = onVoice) { Icon(MicIcon, "Falar", tint = C.text) }
-            }
-            Column(
-                Modifier.fillMaxWidth().clickable { vm.screen = Screen.Drawer }.padding(vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Default.KeyboardArrowUp, null, tint = onWall.copy(alpha = 0.8f))
-                Text("deslize para cima: apps  ·  para o lado: rotina", color = onWall.copy(alpha = 0.8f), fontSize = 12.sp)
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!editing && drawer.progress > 0f) { drawer.release(available.y); return available }
+                return Velocity.Zero
             }
         }
+    }
+
+    val accent = HomeAccents.getOrElse(layout.accent) { Amber }
+    CompositionLocalProvider(LocalWidgetLook provides WidgetLook(C.text, C.muted, accent, layout)) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(C.scrim)
+                // Dois toques: configurações. Segurar num lugar vazio: editar a tela inicial.
+                .pointerInput(editing) {
+                    detectTapGestures(
+                        onDoubleTap = { if (!editing) vm.screen = Screen.Settings },
+                        onLongPress = { if (!editing) startEdit() },
+                    )
+                }
+                .nestedScroll(toDrawer)
+                // Arrastar para cima puxa a gaveta junto com o dedo.
+                .draggable(
+                    state = rememberDraggableState { drawer.drag(it) },
+                    orientation = Orientation.Vertical,
+                    enabled = enabled && !editing,
+                    onDragStopped = { v -> drawer.release(v) }
+                )
+                // Arrastar para o lado leva para a Rotina.
+                .then(
+                    if (pager != null) Modifier.draggable(
+                        state = rememberDraggableState { pager.drag(it) },
+                        orientation = Orientation.Horizontal,
+                        enabled = pagerEnabled && !editing,
+                        onDragStopped = { v -> pager.release(v) }
+                    ) else Modifier
+                )
+                .systemBarsPadding()
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                AnimatedVisibility(editing, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                    EditTopBar(vm)
+                }
+                if (!editing) {
+                    Spacer(Modifier.height(8.dp))
+                    UpdateBanner(vm)
+                    AnimatedVisibility(vm.showSettingsHint, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                        Text(
+                            "Dica: segure num espaço vazio para montar a sua tela · dois toques abrem as configurações",
+                            color = C.text, fontSize = 13.sp,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).background(C.glass)
+                                .clickable { vm.dismissSettingsHint() }.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = if (editing) Alignment.TopCenter else when (layout.position) {
+                        "topo" -> Alignment.TopCenter; "baixo" -> Alignment.BottomCenter; else -> Alignment.Center
+                    }
+                ) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+                        WidgetGrid(
+                            items = layout.items, gap = listOf(8, 14, 22)[layout.gap].dp, editing = editing,
+                            onMove = { from, to -> vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(from, to))) },
+                            onRemove = { id -> removeHomeItem(vm, id) },
+                            onOptions = { id -> vm.homeSheet = "item:$id" },
+                        ) { item ->
+                            HomeWidget(
+                                item, vm, now, onVoice, onUsage = { usageDialog = true },
+                                onEditNote = { noteFor = item.id }, onLongClick = { startEdit() },
+                            )
+                        }
+                        AnimatedVisibility(editing, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                            AddWidgetTile { vm.homeSheet = "galeria" }
+                        }
+                    }
+                }
+                if (!editing && layout.showHint) Column(
+                    Modifier.fillMaxWidth().clickable { vm.screen = Screen.Drawer }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.KeyboardArrowUp, null, tint = onWall.copy(alpha = 0.8f))
+                    Text("deslize para cima: apps  ·  para o lado: rotina", color = onWall.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
+            }
+        }
+        HomeSheets(vm)
     }
 
     if (usageDialog) UsageDialog(vm) { usageDialog = false }
-}
-
-@Composable
-private fun Widget(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
-    Column(
-        modifier.aspectRatio(1f).clip(shape).background(C.glass).border(0.5.dp, C.glassBorder, shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(16.dp),
-        content = content
-    )
-}
-
-@Composable
-private fun GreetingWidget(now: LocalDateTime, name: String?, modifier: Modifier) {
-    val h = now.hour
-    val greet = when (h) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
-    val night = h !in 5..17
-    Widget(modifier) {
-        Text(if (night) "🌙" else if (h < 12) "🌤️" else "☀️", fontSize = 28.sp)
-        Spacer(Modifier.weight(1f))
-        Text(greet, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
-        Text(name ?: "Tenha um ótimo dia", color = C.muted, fontSize = 14.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun UsageWidget(vm: LumeViewModel, modifier: Modifier, onClick: () -> Unit) {
-    Widget(modifier, onClick = onClick) {
-        Text("Hoje", color = C.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        val s = vm.usage
-        if (!vm.hasUsageAccess) {
-            Spacer(Modifier.weight(1f))
-            Text("Tempo de tela", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
-            Text("Toque para ativar", color = C.accentText, fontSize = 13.sp)
-            return@Widget
-        }
-        Text(
-            if (s == null) "…" else Usage.format(s.today),
-            color = C.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.weight(1f))
-        val days = s?.days ?: List(7) { 0L }
-        val max = (days.maxOrNull() ?: 0L).coerceAtLeast(1L)
-        Row(
-            Modifier.fillMaxWidth().height(40.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            days.forEachIndexed { i, d ->
-                Box(
-                    Modifier.weight(1f)
-                        .fillMaxHeight((d.toFloat() / max).coerceIn(0.08f, 1f))
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (i == days.lastIndex) Amber else C.text.copy(alpha = 0.22f))
-                )
-            }
+    noteFor?.let { id ->
+        val item = layout.items.firstOrNull { it.id == id }
+        if (item == null) noteFor = null
+        else NoteDialog(item.text, onDismiss = { noteFor = null }) { t ->
+            vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.map { if (it.id == id) it.copy(text = t) else it }))
+            noteFor = null
         }
     }
 }

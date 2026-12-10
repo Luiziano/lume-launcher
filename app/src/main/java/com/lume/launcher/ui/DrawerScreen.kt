@@ -396,6 +396,8 @@ private fun AppIconWithLabel(app: AppEntry, onClick: () -> Unit) {
 internal fun AppMenu(app: AppEntry, expanded: Boolean, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        val vm = androidx.lifecycle.viewmodel.compose.viewModel<LumeViewModel>()
+        DropdownMenuItem(text = { Text(if (vm.isFavorite(app)) "Tirar dos favoritos" else "⭐ Favoritar") }, onClick = { vm.toggleFavorite(app); onDismiss() })
         DropdownMenuItem(text = { Text("Informações do app") }, onClick = { Apps.openInfo(ctx, app.pkg); onDismiss() })
         DropdownMenuItem(text = { Text("Desinstalar") }, onClick = { Apps.uninstall(ctx, app.pkg); onDismiss() })
     }

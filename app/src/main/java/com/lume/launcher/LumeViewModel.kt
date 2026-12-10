@@ -52,6 +52,13 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var drawerLook by mutableStateOf(prefs.drawerLook)
         private set
     fun updateDrawerLook(l: DrawerLook) { drawerLook = l; prefs.drawerLook = l }
+    var homeLayout by mutableStateOf(prefs.homeLayout)
+        private set
+    fun updateHome(l: com.lume.launcher.data.HomeLayout) { homeLayout = l; prefs.homeLayout = l }
+    /** Tela inicial no modo de edição (arrastar, adicionar e ajustar widgets). */
+    var editingHome by mutableStateOf(false)
+    /** Painel aberto no modo de edição: "galeria", "aparencia", "item:<id>" ou null. */
+    var homeSheet by mutableStateOf<String?>(null)
     var launchStats by mutableStateOf(com.lume.launcher.data.LaunchStats.load(app))
         private set
     fun recordLaunch(a: AppEntry) { launchStats = com.lume.launcher.data.LaunchStats.record(getApplication(), a.key) }

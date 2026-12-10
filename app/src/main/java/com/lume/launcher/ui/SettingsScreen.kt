@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,7 +113,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Page.Main -> MainPage(vm) { page = it }
                 Page.Account -> Scroll { AccountPage(vm, onPickAccount) }
                 Page.Wallpapers -> WallpaperLibraryScreen(vm)
-                Page.HomeScreen -> Scroll { HomePage() }
+                Page.HomeScreen -> Scroll { HomePage(vm) }
                 Page.AppList -> Scroll { AppListPage(vm) }
                 Page.Ai -> Scroll { AiPage(vm) }
                 Page.Memory -> Scroll { MemoryPage(vm) }
@@ -364,9 +365,22 @@ private fun AccountPage(vm: LumeViewModel, onPickAccount: () -> Unit) {
 }
 
 @Composable
-private fun HomePage() {
+private fun HomePage(vm: LumeViewModel) {
     val ctx = LocalContext.current
     val isDefault = remember { isDefaultLauncher(ctx) }
+    Card("Montar a tela inicial") {
+        Text("Escolha widgets (relógio, bateria, Wi-Fi, sinal…), arraste para onde quiser e mude o visual.", color = C.text)
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = { vm.editingHome = true; vm.screen = Screen.Home }) { Text("Personalizar tela inicial") }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth().clickable { vm.updateHome(vm.homeLayout.copy(hideStatusBar = !vm.homeLayout.hideStatusBar)) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Esconder a barra de cima", color = C.text)
+                Text("Hora, bateria e notificações somem do topo", color = C.muted, fontSize = 12.sp)
+            }
+            Switch(vm.homeLayout.hideStatusBar, { v -> vm.updateHome(vm.homeLayout.copy(hideStatusBar = v)) })
+        }
+    }
     Card("Tela inicial padrão") {
         Text(if (isDefault) "✓ A Lume é a sua tela inicial." else "A Lume ainda não é a sua tela inicial padrão.", color = C.text)
         Spacer(Modifier.height(10.dp))
@@ -375,6 +389,7 @@ private fun HomePage() {
     Card("Gestos") {
         Gesture("Deslizar para cima", "Abre os apps")
         Gesture("Tocar duas vezes", "Abre estas configurações")
+        Gesture("Segurar num espaço vazio", "Monta a tela inicial: widgets e posições")
         Gesture("Tocar em “Pergunte à Lume”", "Começa um chat novo")
         Gesture("Segurar um app", "Informações ou desinstalar")
     }
