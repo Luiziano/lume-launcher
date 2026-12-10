@@ -19,7 +19,7 @@ import java.net.URL
  */
 object Gemini {
 
-    class GeminiException(message: String) : Exception(message)
+    class GeminiException(message: String, val code: Int = 0) : Exception(message)
 
     /** Identidade do app enviada junto com a chave, para a chave poder ser restrita só à Lume. */
     var androidPackage: String? = null
@@ -62,7 +62,7 @@ object Gemini {
                 else throw e
             }
         } catch (e: IOException) {
-            throw GeminiException(stopReason ?: "Sem conexão com a IA (${e.message ?: "erro de rede"}).")
+            throw GeminiException(stopReason ?: "Sem conexão com a IA (${e.message ?: "erro de rede"}).", if (stopReason == "Resposta cancelada.") -1 else 0)
         } finally {
             watchdog.cancel()
             current = null
@@ -113,7 +113,7 @@ object Gemini {
                 val text = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
                 val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
                     .getOrDefault("Erro HTTP $code")
-                throw GeminiException(msg)
+                throw GeminiException(msg, code)
             }
 
             val sb = StringBuilder()

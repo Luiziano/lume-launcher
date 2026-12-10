@@ -42,6 +42,8 @@ jobs:
       - name: Compilar APK
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           LUME_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           LUME_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           LUME_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}

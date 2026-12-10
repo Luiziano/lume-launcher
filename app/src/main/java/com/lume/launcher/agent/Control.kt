@@ -158,7 +158,7 @@ class LumeControlService : AccessibilityService() {
 
     private suspend fun runAgent(pkg: String, label: String, task: String) {
         val prefs = com.lume.launcher.data.Prefs(this)
-        val key = com.lume.launcher.BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }.ifBlank { error("A IA não está ativada") }
+        if (!com.lume.launcher.ai.Brain.anyReady(this)) error("A IA não está ativada")
         showCard("Abrindo o $label…")
         val launch = packageManager.getLaunchIntentForPackage(pkg) ?: error("O $label não abre")
         startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -188,7 +188,7 @@ class LumeControlService : AccessibilityService() {
                 Regras: nunca digite senhas, códigos, dados de cartão ou banco; nunca compre nem pague nada (use "falhar").
                 Não invente elementos: use só os números da lista. Se já cumpriu a tarefa, responda "pronto".
             """.trimIndent()
-            val raw = com.lume.launcher.ai.Gemini.chat(key, com.lume.launcher.ai.Gemini.MODEL, "Você é o agente de toque da Lume. Responda apenas JSON.",
+            val raw = com.lume.launcher.ai.Brain.chat(this@LumeControlService, "Você é o agente de toque da Lume. Responda apenas JSON.",
                 listOf(com.lume.launcher.data.ChatMessage(-1, "user", prompt, System.currentTimeMillis())))
             val j = org.json.JSONObject(Regex("""\{.*\}""", RegexOption.DOT_MATCHES_ALL).find(raw)?.value ?: error("A IA não entendeu a tela"))
             val node = j.optInt("i", -1).let { nodes.getOrNull(it) }

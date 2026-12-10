@@ -85,7 +85,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
     var page by rememberSaveable { mutableStateOf(Page.Main) }
     LaunchedEffect(vm.settingsPageRequest) {
-        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions; "apps_liberados" -> page = Page.AllowedApps }
+        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions; "apps_liberados" -> page = Page.AllowedApps; "ia" -> page = Page.Ai }
         vm.settingsPageRequest = null
     }
     BackHandler(enabled = page != Page.Main) { page = Page.Main }
@@ -295,12 +295,7 @@ private fun Gesture(what: String, does: String) {
 
 @Composable
 private fun AiPage(vm: LumeViewModel) {
-    Card("Gemini") {
-        Text(
-            if (vm.aiReady) "✓ A IA já vem pronta na Lume. Nada para configurar." else "A IA não está ativada nesta versão. Verifique se há atualização.",
-            color = if (vm.aiReady) C.text else Amber
-        )
-    }
+    AiProvidersSection()
     Card("O que você pode pedir") {
         listOf(
             "“Me acorda amanhã às 6h30”", "“Timer de 10 minutos”", "“Abre o WhatsApp”", "“Liga a lanterna”",
@@ -308,6 +303,87 @@ private fun AiPage(vm: LumeViewModel) {
         ).forEach { Text("• $it", color = C.text, modifier = Modifier.padding(vertical = 3.dp)) }
     }
     Card("Chats") { Note("Cada assunto vira um chat separado. Você pode voltar nele ou apagar quando quiser, pelo botão ☰ dentro do chat.") }
+}
+
+/** Várias IAs em fila: a Lume usa a primeira disponível e pula para a próxima quando a cota acaba. */
+@Composable
+private fun AiProvidersSection() {
+    val ctx = LocalContext.current
+    val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    val list = remember(tick) { com.lume.launcher.ai.Brain.statuses(ctx) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(15_000); tick++ } }
+    val now = System.currentTimeMillis()
+    val active = list.firstOrNull { it.hasKey && it.blockedUntil <= now && com.lume.launcher.ai.Brain.isOn(ctx, it.provider) }
+
+    Card("Fila de IAs") {
+        Note("A Lume usa a primeira da lista. Quando a cota grátis dela acaba (ou ela cai), passa sozinha para a próxima, e volta para a melhor assim que a cota renova. Use ↑ ↓ para mudar a ordem.")
+        Spacer(Modifier.height(6.dp))
+        Text(active?.let { "Em uso agora: ${it.provider.name} (${it.provider.company})" } ?: "⚠️ Nenhuma IA disponível agora",
+            color = if (active != null) Success else Amber, fontWeight = FontWeight.Medium)
+    }
+    list.forEachIndexed { i, st ->
+        val p = st.provider
+        var expanded by remember(p.id) { mutableStateOf(false) }
+        var result by remember(p.id) { mutableStateOf<String?>(null) }
+        var on by remember(p.id, tick) { mutableStateOf(com.lume.launcher.ai.Brain.isOn(ctx, p)) }
+        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(20.dp)).background(C.card).padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", color = C.accentText, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 10.dp))
+                Column(Modifier.weight(1f).clickable { expanded = !expanded }) {
+                    Text("${p.name} · ${p.company}", color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    val state = when {
+                        !st.hasKey -> "Sem chave — toque para configurar"
+                        !on -> "Desligada"
+                        st.blockedUntil > now -> (st.reason ?: "Pausada") + " · volta às " + java.time.Instant.ofEpochMilli(st.blockedUntil).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withNano(0).toString().take(5)
+                        else -> "✓ Pronta" + if (st.usesToday > 0) " · ${st.usesToday} uso${if (st.usesToday > 1) "s" else ""} hoje" else ""
+                    }
+                    Text(state, color = if (st.hasKey && on && st.blockedUntil <= now) Success else C.muted, fontSize = 12.sp)
+                }
+                IconButton(onClick = {
+                    val ids = list.map { it.provider.id }.toMutableList()
+                    if (i > 0) { java.util.Collections.swap(ids, i, i - 1); com.lume.launcher.ai.Brain.setOrder(ctx, ids); tick++ }
+                }) { Text("↑", color = if (i > 0) C.text else C.muted, fontSize = 20.sp) }
+                IconButton(onClick = {
+                    val ids = list.map { it.provider.id }.toMutableList()
+                    if (i < ids.size - 1) { java.util.Collections.swap(ids, i, i + 1); com.lume.launcher.ai.Brain.setOrder(ctx, ids); tick++ }
+                }) { Text("↓", color = if (i < list.size - 1) C.text else C.muted, fontSize = 20.sp) }
+            }
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                Note(p.note)
+                Spacer(Modifier.height(8.dp))
+                when (p.keyName) {
+                    "gemini" -> Note(if (com.lume.launcher.BuildConfig.GEMINI_API_KEY.isNotBlank()) "A chave do Gemini já vem dentro da Lume." else "Sem chave do Gemini nesta versão.")
+                    "custom" -> {
+                        KeyField("Endereço (ex.: https://api.exemplo.com/v1)", prefs.customAiUrl, secret = false) { prefs.customAiUrl = it; tick++ }
+                        KeyField("Chave", prefs.customAiKey) { prefs.customAiKey = it; tick++ }
+                        KeyField("Modelo", prefs.customAiModel, secret = false) { prefs.customAiModel = it; tick++ }
+                    }
+                    "groq" -> KeyField("Chave da Groq (gsk_…)", prefs.groqKey) { prefs.groqKey = it; com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    "openrouter" -> KeyField("Chave do OpenRouter (sk-or-…)", prefs.openrouterKey) { prefs.openrouterKey = it; com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (p.signup.isNotBlank() && p.keyName != "gemini") OutlinedButton(onClick = { open(ctx, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(p.signup))) }) { Text("Pegar chave grátis") }
+                    OutlinedButton(enabled = st.hasKey, onClick = { result = "Testando…"; scope.launch { result = com.lume.launcher.ai.Brain.test(ctx, p); tick++ } }) { Text("Testar") }
+                    androidx.compose.material3.Switch(checked = on, onCheckedChange = { on = it; com.lume.launcher.ai.Brain.setOn(ctx, p, it); tick++ })
+                }
+                result?.let { Spacer(Modifier.height(6.dp)); Text(it, color = if (it.startsWith("✓")) Success else C.muted, fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyField(label: String, value: String, secret: Boolean = true, onSave: (String) -> Unit) {
+    var text by remember(label) { mutableStateOf(value) }
+    androidx.compose.material3.OutlinedTextField(
+        value = text, onValueChange = { text = it; onSave(it) }, label = { Text(label) }, singleLine = true,
+        visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+    )
 }
 
 @Composable

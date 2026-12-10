@@ -40,6 +40,9 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         val geminiKey = (secret("GEMINI_API_KEY", "geminiKey") ?: "").trim()
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
+        // Chaves extras (opcionais) das outras IAs, mesma ideia: Secret no GitHub ou o arquivo do PC.
+        buildConfigField("String", "GROQ_API_KEY", "\"${(secret("GROQ_API_KEY", "groqKey") ?: "").trim()}\"")
+        buildConfigField("String", "OPENROUTER_API_KEY", "\"${(secret("OPENROUTER_API_KEY", "openrouterKey") ?: "").trim()}\"")
     }
 
     signingConfigs {

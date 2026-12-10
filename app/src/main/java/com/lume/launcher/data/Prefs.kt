@@ -105,4 +105,21 @@ class Prefs(context: Context) {
     var hotwordSensitivity: Int
         get() = sp.getInt("hotword_sensitivity", 1)
         set(v) = sp.edit().putInt("hotword_sensitivity", v.coerceIn(0, 2)).apply()
+
+    // ---- Outras IAs (reserva quando a cota de uma acaba) ----
+    var groqKey: String
+        get() = sp.getString("groq_key", "") ?: ""
+        set(v) = sp.edit().putString("groq_key", v.trim()).apply()
+    var openrouterKey: String
+        get() = sp.getString("openrouter_key", "") ?: ""
+        set(v) = sp.edit().putString("openrouter_key", v.trim()).apply()
+    var customAiUrl: String
+        get() = sp.getString("custom_ai_url", "") ?: ""
+        set(v) = sp.edit().putString("custom_ai_url", v.trim()).apply()
+    var customAiKey: String
+        get() = sp.getString("custom_ai_key", "") ?: ""
+        set(v) = sp.edit().putString("custom_ai_key", v.trim()).apply()
+    var customAiModel: String
+        get() = sp.getString("custom_ai_model", "") ?: ""
+        set(v) = sp.edit().putString("custom_ai_model", v.trim()).apply()
 }

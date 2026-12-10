@@ -165,7 +165,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A IA já vem pronta no APK; uma chave salva manualmente (versões antigas) só é usada se o APK não tiver. */
     private val apiKey get() = BuildConfig.GEMINI_API_KEY.ifBlank { geminiKey }
-    val aiReady get() = apiKey.isNotBlank()
+    val aiReady get() = apiKey.isNotBlank() || com.lume.launcher.ai.Brain.anyReady(getApplication())
 
     init {
         Gemini.androidPackage = app.packageName
@@ -591,7 +591,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             if (chatId == cid) messages.add(mine)
             refreshChats()
             if (!aiReady) {
-                messages.add(ChatMessage(-1, "model", "A IA ainda não está ativada nesta versão. Atualize a Lume para a versão mais recente.", System.currentTimeMillis()))
+                messages.add(ChatMessage(-1, "model", "Nenhuma IA está ativada. Coloque uma chave em Configurações › Inteligência artificial.", System.currentTimeMillis()))
                 return@launch
             }
             thinking = true
@@ -599,7 +599,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             streamingText = null
             try {
                 val history = messages.filter { it.id >= 0 }.takeLast(16)
-                val reply = Gemini.chat(apiKey, Gemini.MODEL, systemPrompt(isNew), history) { partial ->
+                val reply = com.lume.launcher.ai.Brain.chat(getApplication(), systemPrompt(isNew), history) { partial ->
                     val visible = partial.substringBefore("[[").trim()
                     viewModelScope.launch { if (thinking) streamingText = visible }
                 }
@@ -742,7 +742,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         """.trimIndent()
     }
 
-    fun cancelAnswer() = Gemini.cancel()
+    fun cancelAnswer() = com.lume.launcher.ai.Brain.cancel()
 
     fun deleteMemory(m: Memory) {
         val user = userKey

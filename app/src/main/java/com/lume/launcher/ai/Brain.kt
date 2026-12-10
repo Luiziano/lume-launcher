@@ -1,0 +1,201 @@
+package com.lume.launcher.ai
+
+import android.content.Context
+import com.lume.launcher.BuildConfig
+import com.lume.launcher.data.ChatMessage
+import com.lume.launcher.data.Prefs
+import org.json.JSONObject
+import java.time.LocalDate
+
+/**
+ * O "cérebro" da Lume: várias IAs em fila, da melhor para a mais simples.
+ * Usa sempre a primeira que está disponível; quando a cota dela acaba (ou ela cai),
+ * passa para a próxima sozinha e volta para a melhor assim que a cota renova.
+ */
+object Brain {
+
+    class Provider(
+        val id: String,
+        val name: String,
+        val company: String,
+        /** "gemini" ou "openai" (formato compatível com a OpenAI). */
+        val kind: String,
+        val baseUrl: String,
+        /** Modelos para tentar, em ordem (se um sair do ar, usa o seguinte). */
+        val models: List<String>,
+        val keyName: String,
+        val signup: String,
+        val note: String,
+        val extra: JSONObject? = null,
+    )
+
+    /** Ranking padrão (melhor primeiro). Pesquisado em dez/2026: só IAs com uso grátis que se renova. */
+    val ALL = listOf(
+        Provider("gemini_flash", "Gemini Flash", "Google", "gemini", "", listOf("gemini-flash-latest", "gemini-2.5-flash"),
+            "gemini", "https://aistudio.google.com/apikey", "A mais inteligente; cota grátis diária menor."),
+        Provider("groq_big", "GPT-OSS 120B", "Groq", "openai", "https://api.groq.com/openai/v1", listOf("openai/gpt-oss-120b"),
+            "groq", "https://console.groq.com/keys", "Muito rápida e boa; ~1.000 pedidos/dia grátis.",
+            JSONObject().put("reasoning_effort", "low")),
+        Provider("gemini_lite", "Gemini Flash-Lite", "Google", "gemini", "", listOf("gemini-flash-lite-latest", "gemini-2.5-flash-lite"),
+            "gemini", "https://aistudio.google.com/apikey", "A que a Lume já usava; cota grátis maior."),
+        Provider("groq_small", "Qwen / GPT-OSS 20B", "Groq", "openai", "https://api.groq.com/openai/v1",
+            listOf("qwen/qwen3-32b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"),
+            "groq", "https://console.groq.com/keys", "Mesma chave da Groq; cota separada por modelo."),
+        Provider("openrouter", "Modelos grátis", "OpenRouter", "openai", "https://openrouter.ai/api/v1",
+            listOf("openrouter/free", "deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"),
+            "openrouter", "https://openrouter.ai/settings/keys", "Reserva: ~50 pedidos/dia grátis (1.000 se tiver US$10 de crédito)."),
+        Provider("custom", "Outra IA (sua)", "Personalizada", "openai", "", emptyList(),
+            "custom", "", "Qualquer IA no formato da OpenAI: endereço, chave e modelo."),
+    )
+
+    /** Estado de uma IA para a tela de Configurações. */
+    data class Status(val provider: Provider, val hasKey: Boolean, val blockedUntil: Long, val reason: String?, val usesToday: Int, val lastOk: Long)
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("lume_ai", Context.MODE_PRIVATE)
+
+    fun order(ctx: Context): List<Provider> {
+        val saved = sp(ctx).getString("order", null)?.split(",")?.mapNotNull { id -> ALL.firstOrNull { it.id == id } } ?: emptyList()
+        return saved + ALL.filter { it !in saved }
+    }
+
+    fun setOrder(ctx: Context, ids: List<String>) = sp(ctx).edit().putString("order", ids.joinToString(",")).apply()
+
+    fun isOn(ctx: Context, p: Provider) = sp(ctx).getBoolean("on_${p.id}", true)
+    fun setOn(ctx: Context, p: Provider, on: Boolean) = sp(ctx).edit().putBoolean("on_${p.id}", on).apply()
+
+    fun key(ctx: Context, p: Provider): String {
+        val prefs = Prefs(ctx)
+        return when (p.keyName) {
+            "gemini" -> BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }
+            "groq" -> prefs.groqKey.ifBlank { BuildConfig.GROQ_API_KEY }
+            "openrouter" -> prefs.openrouterKey.ifBlank { BuildConfig.OPENROUTER_API_KEY }
+            "custom" -> prefs.customAiKey
+            else -> ""
+        }
+    }
+
+    private fun usable(ctx: Context, p: Provider): Boolean {
+        if (key(ctx, p).isBlank() || !isOn(ctx, p)) return false
+        if (p.id == "custom") { val pr = Prefs(ctx); if (pr.customAiUrl.isBlank() || pr.customAiModel.isBlank()) return false }
+        return true
+    }
+
+    fun anyReady(ctx: Context) = ALL.any { usable(ctx, it) }
+
+    fun statuses(ctx: Context): List<Status> {
+        val s = sp(ctx); val today = LocalDate.now().toString()
+        return order(ctx).map { p ->
+            Status(p, usable(ctx, p), s.getLong("until_${p.id}", 0), s.getString("why_${p.id}", null),
+                if (s.getString("day_${p.id}", "") == today) s.getInt("uses_${p.id}", 0) else 0, s.getLong("ok_${p.id}", 0))
+        }
+    }
+
+    /** Nome da IA que respondeu por último (para mostrar, se quiser). */
+    @Volatile var lastUsed: String? = null
+        private set
+
+    fun cancel() { Gemini.cancel(); OpenAiCompat.cancel() }
+
+    /** Libera todas (ex.: depois de trocar uma chave). */
+    fun resetBlocks(ctx: Context) {
+        val e = sp(ctx).edit(); ALL.forEach { e.remove("until_${it.id}"); e.remove("why_${it.id}") }; e.apply()
+    }
+
+    /**
+     * Pergunta à melhor IA disponível. Se ela falhar por cota/limite/queda, tenta a próxima,
+     * sem você perceber. Só dá erro se TODAS falharem.
+     */
+    suspend fun chat(ctx: Context, system: String, history: List<ChatMessage>, onText: (String) -> Unit = {}): String {
+        val now = System.currentTimeMillis()
+        val all = order(ctx).filter { usable(ctx, it) }
+        if (all.isEmpty()) throw Gemini.GeminiException("Nenhuma IA ativada. Coloque uma chave em Configurações › Inteligência artificial.")
+        // As bloqueadas vão para o fim (ainda tentamos, como último recurso, a que libera primeiro).
+        val (free, blocked) = all.partition { sp(ctx).getLong("until_${it.id}", 0) <= now }
+        val queue = free + blocked.sortedBy { sp(ctx).getLong("until_${it.id}", 0) }
+        val errors = mutableListOf<String>()
+        for (p in queue) {
+            val models = if (p.id == "custom") listOf(Prefs(ctx).customAiModel) else rotate(p.models, sp(ctx).getString("model_${p.id}", null))
+            for (model in models) {
+                try {
+                    onText("")
+                    val text = call(ctx, p, model, system, history, onText)
+                    ok(ctx, p, model)
+                    return text
+                } catch (e: Exception) {
+                    val (code, msg, retry) = when (e) {
+                        is OpenAiCompat.ApiException -> Triple(e.code, e.message.orEmpty(), e.retryAfterSec)
+                        is Gemini.GeminiException -> Triple(e.code, e.message.orEmpty(), null)
+                        else -> Triple(0, e.message.orEmpty(), null)
+                    }
+                    if (code == -1 || msg == "Resposta cancelada.") throw Gemini.GeminiException("Resposta cancelada.", -1)
+                    val m = msg.lowercase()
+                    val modelGone = code == 404 || (m.contains("model") && (m.contains("not found") || m.contains("does not exist") || m.contains("decommission") || m.contains("not supported")))
+                    if (modelGone) { errors += "${p.name}/$model: modelo indisponível"; continue } // tenta o próximo modelo da mesma IA
+                    block(ctx, p, code, m, retry)
+                    errors += "${p.name}: ${msg.take(80)}"
+                    break // próxima IA
+                }
+            }
+        }
+        throw Gemini.GeminiException("Todas as IAs falharam agora. Tente de novo em alguns minutos.\n" + errors.joinToString("\n"))
+    }
+
+    private fun rotate(models: List<String>, first: String?) = if (first != null && first in models) listOf(first) + (models - first) else models
+
+    private suspend fun call(ctx: Context, p: Provider, model: String, system: String, history: List<ChatMessage>, onText: (String) -> Unit): String {
+        val key = key(ctx, p)
+        return when (p.kind) {
+            "gemini" -> Gemini.chat(key, model, system, history, onText)
+            else -> {
+                val base = if (p.id == "custom") Prefs(ctx).customAiUrl else p.baseUrl
+                // Corta o histórico para caber nas cotas menores (Groq grátis: ~8 mil tokens por minuto).
+                val h = if (p.id.startsWith("groq")) history.takeLast(8) else history
+                OpenAiCompat.chat(base, key, model, system, h, p.extra, onText)
+            }
+        }
+    }
+
+    private fun ok(ctx: Context, p: Provider, model: String) {
+        val s = sp(ctx); val today = LocalDate.now().toString()
+        val uses = if (s.getString("day_${p.id}", "") == today) s.getInt("uses_${p.id}", 0) else 0
+        s.edit().putString("day_${p.id}", today).putInt("uses_${p.id}", uses + 1).putLong("ok_${p.id}", System.currentTimeMillis())
+            .putString("model_${p.id}", model).remove("until_${p.id}").remove("why_${p.id}").apply()
+        lastUsed = p.name
+    }
+
+    /** Decide por quanto tempo deixar essa IA de lado, conforme o erro. */
+    private fun block(ctx: Context, p: Provider, code: Int, m: String, retryAfter: Long?) {
+        val daily = listOf("per day", "perday", "daily", "rpd", "tpd", "free-models-per-day", "quota exceeded for quota metric").any { m.contains(it) }
+        val rate = code == 429 || listOf("quota", "rate limit", "rate_limit", "resource_exhausted", "exhausted", "too many requests").any { m.contains(it) }
+        val inMsg = Regex("""(?:retry|try again) in ([\d.]+)\s*(ms|s|m)""").find(m)?.let { r ->
+            val v = r.groupValues[1].toDoubleOrNull() ?: 0.0
+            when (r.groupValues[2]) { "ms" -> v / 1000; "m" -> v * 60; else -> v }.toLong()
+        }
+        val (secs, why) = when {
+            code == 401 || code == 403 || m.contains("api key") || m.contains("invalid key") || m.contains("unauthorized") -> 6 * 3600L to "Chave inválida ou sem permissão"
+            code == 402 || m.contains("insufficient") || m.contains("billing") -> 24 * 3600L to "Precisa de crédito/pagamento"
+            rate && daily -> 60 * 60L to "Cota do dia acabou (tento de novo a cada hora)"
+            rate -> ((retryAfter ?: inMsg ?: 60L) + 5).coerceIn(10, 3600) to "Limite por minuto: pausa curta"
+            code == 413 || m.contains("too large") || m.contains("context length") -> 0L to null
+            else -> 120L to "Fora do ar agora"
+        }
+        if (secs > 0) sp(ctx).edit().putLong("until_${p.id}", System.currentTimeMillis() + secs * 1000).putString("why_${p.id}", why).apply()
+    }
+
+    /** Teste rápido de uma IA (botão "Testar"). */
+    suspend fun test(ctx: Context, p: Provider): String {
+        val models = if (p.id == "custom") listOf(Prefs(ctx).customAiModel) else rotate(p.models, sp(ctx).getString("model_${p.id}", null))
+        var last: Exception? = null
+        for (model in models) {
+            try {
+                val r = call(ctx, p, model, "Responda só: ok", listOf(ChatMessage(-1, "user", "Diga ok", System.currentTimeMillis()))) {}
+                ok(ctx, p, model)
+                return "✓ Funcionando ($model): ${r.take(40)}"
+            } catch (e: Exception) { last = e }
+        }
+        val msg = last?.message.orEmpty()
+        val code = (last as? OpenAiCompat.ApiException)?.code ?: (last as? Gemini.GeminiException)?.code ?: 0
+        block(ctx, p, code, msg.lowercase(), (last as? OpenAiCompat.ApiException)?.retryAfterSec)
+        return "✗ " + msg.take(160)
+    }
+}
