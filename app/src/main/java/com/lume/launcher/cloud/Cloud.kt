@@ -102,6 +102,48 @@ object Cloud {
         memoriesRef(u).document(id).delete().await()
     }
 
+    // ---------- Backup ----------
+    // users/{uid}/backup/main: { data: bytes (JSON compactado), createdAt, device, routines, chats }
+    private fun backupRef(uid: String) = db.collection("users").document(uid).collection("backup").document("main")
+
+    /** Salva o backup (JSON já pronto). Se passar do limite de 1 MB, corta as conversas mais antigas. */
+    suspend fun saveBackup(json: org.json.JSONObject) {
+        val u = uid ?: throw CloudException("Entre com Google para usar o backup na nuvem.")
+        var bytes = com.lume.launcher.data.Backup.gzip(json.toString())
+        val chats = json.optJSONArray("chats")
+        while (bytes.size > 900_000 && chats != null && chats.length() > 0) {
+            chats.remove(chats.length() - 1) // o último é o chat mais antigo
+            bytes = com.lume.launcher.data.Backup.gzip(json.toString())
+        }
+        val info = com.lume.launcher.data.Backup.info(json)
+        backupRef(u).set(
+            mapOf(
+                "data" to com.google.firebase.firestore.Blob.fromBytes(bytes),
+                "createdAt" to info.createdAt,
+                "device" to info.device,
+                "routines" to info.routines,
+                "chats" to info.chats,
+            )
+        ).await()
+    }
+
+    /** Só os dados do último backup (sem baixar tudo). */
+    suspend fun backupInfo(): com.lume.launcher.data.Backup.Info? {
+        val u = uid ?: return null
+        val d = backupRef(u).get().await()
+        if (!d.exists()) return null
+        return com.lume.launcher.data.Backup.Info(
+            d.getLong("createdAt") ?: 0L, d.getString("device").orEmpty(),
+            (d.getLong("routines") ?: 0L).toInt(), (d.getLong("chats") ?: 0L).toInt(),
+        )
+    }
+
+    suspend fun loadBackup(): org.json.JSONObject? {
+        val u = uid ?: return null
+        val blob = backupRef(u).get().await().getBlob("data") ?: return null
+        return org.json.JSONObject(com.lume.launcher.data.Backup.gunzip(blob.toBytes()))
+    }
+
     /** Guarda o que a pessoa mais usa, para a IA conhecer a rotina dela. */
     suspend fun saveAppUsage(today: List<Pair<String, Long>>, todayTotalMin: Long, weekTotalMin: Long) {
         val u = uid ?: return

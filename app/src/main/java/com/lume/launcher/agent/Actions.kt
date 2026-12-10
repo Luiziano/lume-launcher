@@ -38,6 +38,7 @@ object Actions {
         {"tipo":"configuracao","qual":"wifi"}   (qual: wifi, bluetooth, som, tela, bateria, apps, geral)
         {"tipo":"rotina","titulo":"Treinar","emoji":"💪","hora":18,"minuto":0,"duracao":60,"dias":["seg","qua","sex"],"avisar":true,"antes":10}   (cria ou atualiza um horário da rotina; dias opcional = todo dia; duracao em minutos, 0 = sem duração; antes = avisar quantos minutos antes)
         {"tipo":"apagar_rotina","titulo":"Treinar"}
+        {"tipo":"limpeza"}   (abre a tela de Limpeza com os apps parados há 30+ dias, para desinstalar)
     """.trimIndent()
 
     val TAG = Regex("""\[\[\s*a[cç][aã]o\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -54,6 +55,12 @@ object Actions {
                     .putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("rotulo", "Lume"))
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
                 "Timer de ${duration(s)} iniciado"
+            }
+            "limpeza" -> {
+                ctx.startActivity(Intent(ctx, com.lume.launcher.MainActivity::class.java)
+                    .putExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN, "limpeza")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Abrindo a Limpeza"
             }
             "ver_alarmes" -> { start(ctx, Intent(AlarmClock.ACTION_SHOW_ALARMS)); "Abrindo os alarmes" }
             "abrir_app" -> {

@@ -746,10 +746,10 @@ private val TAGS = Regex("""\[\[.*?]]""", RegexOption.DOT_MATCHES_ALL)
 private val OPEN_TAG = Regex("""\[\[[^]]*$""")
 
 /** Esconde as marcações internas da Lume ([[acao:…]] etc.), inclusive as que ainda estão chegando. */
-private fun stripTags(s: String) = s.replace(TAGS, "").replace(OPEN_TAG, "").trim()
+internal fun stripTags(s: String) = s.replace(TAGS, "").replace(OPEN_TAG, "").trim()
 
 /** Markdown simples das respostas: títulos, listas, **negrito**, *itálico* e `código`. */
-private fun markdown(src: String, accent: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
+internal fun markdown(src: String, accent: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
     val lines = src.lines()
     lines.forEachIndexed { i, rawLine ->
         var line = rawLine.trimEnd()

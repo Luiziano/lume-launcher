@@ -74,13 +74,18 @@ import com.lume.launcher.data.Usage
 /** Páginas das configurações, como no app Ajustes do celular. */
 private enum class Page(val title: String) {
     Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
-    Ai("Inteligência artificial"), Memory("Memória da Lume"), ScreenTime("Tempo de tela"), Updates("Atualizações"), About("Sobre a Lume"),
+    Ai("Inteligência artificial"), Memory("Memória da Lume"), Voice("Lume por voz"), ScreenTime("Tempo de tela"),
+    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"),
 }
 
 @Composable
 fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
     var page by rememberSaveable { mutableStateOf(Page.Main) }
+    LaunchedEffect(vm.settingsPageRequest) {
+        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice }
+        vm.settingsPageRequest = null
+    }
     BackHandler(enabled = page != Page.Main) { page = Page.Main }
 
     AnimatedContent(
@@ -109,6 +114,9 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Page.Ai -> Scroll { AiPage(vm) }
                 Page.Memory -> Scroll { MemoryPage(vm) }
                 Page.ScreenTime -> Scroll { ScreenTimePage(vm) }
+                Page.Voice -> Scroll { VoicePage(vm) }
+                Page.Backup -> Scroll { BackupPage(vm, onPickAccount) }
+                Page.Cleanup -> Scroll { CleanupPage(vm) }
                 Page.Updates -> Scroll { UpdatesPage(vm) }
                 Page.About -> Scroll { AboutPage() }
             }
@@ -129,6 +137,7 @@ private fun Scroll(content: @Composable ColumnScope.() -> Unit) {
 private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
     val ctx = LocalContext.current
     val isDefault = remember { isDefaultLauncher(ctx) }
+    LaunchedEffect(Unit) { vm.loadCleanup() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Text("Configurações", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp))
 
@@ -168,9 +177,16 @@ private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
         Group("Lume") {
             Item(IconSparkles, Amber, "Inteligência artificial", if (vm.aiReady) "Ativada" else "Desativada") { go(Page.Ai) }
             Item(IconBulb, Color(0xFFFF4F8B), "Memória da Lume", "${vm.memories.size} coisas sobre você") { go(Page.Memory) }
+            Item(MicIcon, Color(0xFFEF6C2F), "Lume por voz", "Chamar a Lume em qualquer tela") { go(Page.Voice) }
         }
         Group("Sistema") {
             Item(IconTimer, Success, "Tempo de tela", vm.usage?.let { "Hoje: " + Usage.format(it.today) } ?: "Ver uso do celular") { go(Page.ScreenTime) }
+            Item(IconCloud, Color(0xFF0EA5E9), "Backup", backupSubtitle(vm)) { go(Page.Backup) }
+            Item(
+                IconBroom, Color(0xFFF59E0B), "Limpeza",
+                vm.unusedApps?.let { if (it.isEmpty()) "Nenhum app parado" else "${it.size} app${if (it.size > 1) "s" else ""} sem uso há 30 dias" } ?: "Apps que você não usa",
+                badge = (vm.unusedApps?.size ?: 0) >= 3
+            ) { go(Page.Cleanup) }
             Item(
                 Icons.Default.Refresh, Color(0xFF6B7280), "Atualizações",
                 if (vm.update is UpdateState.Available) "Nova versão disponível" else "Versão ${BuildConfig.VERSION_NAME}",
@@ -365,6 +381,182 @@ private fun AboutPage() {
     Card { Note("Tela inicial com assistente de IA, chats, memória na nuvem e biblioteca de papéis de parede.") }
 }
 
+// ---------------- Lume por voz ----------------
+
+@Composable
+private fun VoicePage(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    var isAssistant by remember { mutableStateOf(com.lume.launcher.voice.Voice.isAssistant(ctx)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        isAssistant = com.lume.launcher.voice.Voice.isAssistant(ctx)
+        onPauseOrDispose { }
+    }
+    Card("Botão de ligar e canto da tela") {
+        Text(
+            if (isAssistant) "✓ A Lume é o assistente do seu celular." else "Deixe a Lume como o assistente do celular para chamar ela de qualquer tela.",
+            color = C.text
+        )
+        Spacer(Modifier.height(6.dp))
+        Note("Depois, segure o botão de ligar (ou o botão Início, ou deslize de um canto de baixo da tela, depende do celular) e a Lume aparece ouvindo.")
+        Spacer(Modifier.height(10.dp))
+        if (isAssistant) OutlinedButton(onClick = { com.lume.launcher.voice.Voice.openAssistantSettings(ctx) }) { Text("Trocar assistente") }
+        else Button(onClick = { com.lume.launcher.voice.Voice.openAssistantSettings(ctx) }) { Text("Definir a Lume como assistente") }
+        if (!isAssistant) {
+            Spacer(Modifier.height(6.dp))
+            Note("Na tela que abrir, toque em “App assistente digital” (ou “Assistente padrão”) e escolha Lume. Em alguns Samsung: Configurações › Recursos avançados › Botão lateral › Pressionar e segurar › Assistente digital.")
+        }
+    }
+    Card("Atalho na barra de cima") {
+        Note("Puxe a barra de notificações e toque no bloco “Lume” para falar com ela em qualquer app.")
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = {
+            val act = ctx as? android.app.Activity ?: return@OutlinedButton
+            com.lume.launcher.voice.Voice.addTile(act) { vm.toast = it }
+        }) { Text("Adicionar bloco “Lume”") }
+    }
+    Card("Resposta falada") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Responder em voz alta", color = C.text)
+                Note("Quando você pergunta falando, a Lume responde falando.")
+            }
+            androidx.compose.material3.Switch(checked = vm.voiceSpeak, onCheckedChange = vm::changeVoiceSpeak)
+        }
+    }
+    Button(onClick = { com.lume.launcher.voice.Voice.open(ctx) }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Testar agora") }
+    Card("E o “Ei Lume”?") {
+        Note("Ficar ouvindo o tempo todo gasta muita bateria e o Android só deixa o assistente do próprio celular fazer isso direito. Por isso a Lume abre pelo botão de ligar, pelo canto da tela ou pelo bloco na barra de cima.")
+    }
+}
+
+// ---------------- Backup ----------------
+
+private fun backupSubtitle(vm: LumeViewModel): String =
+    if (vm.lastBackup > 0) "Último: " + dateText(vm.lastBackup) else if (vm.cloudOn) "Salvar na nuvem" else "Salvar rotina, chats e memória"
+
+private fun dateText(ms: Long): String {
+    val d = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+    val today = java.time.LocalDate.now()
+    val day = when (d.toLocalDate()) {
+        today -> "hoje"
+        today.minusDays(1) -> "ontem"
+        else -> d.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    }
+    return "$day às " + d.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+}
+
+@Composable
+private fun BackupPage(vm: LumeViewModel, onPickAccount: () -> Unit) {
+    LaunchedEffect(vm.cloudOn) { vm.refreshCloudBackup() }
+    var confirmCloud by remember { mutableStateOf(false) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(vm::exportBackup) }
+    val load = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(vm::importBackup) }
+    val busy = vm.backupBusy
+
+    Card("☁️ Na nuvem") {
+        if (vm.cloudOn) {
+            val b = vm.cloudBackup
+            Text(if (b != null) "Último backup: ${dateText(b.createdAt)}" else "Nenhum backup na nuvem ainda.", color = C.text)
+            if (b != null) Note("${b.device} · ${b.routines} horários · ${b.chats} chats")
+            Spacer(Modifier.height(4.dp))
+            Note("Automático: a Lume salva sozinha uma vez por dia na sua conta ${vm.account ?: "Google"}.")
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = vm::backupNow, enabled = busy == null) { Text(busy ?: "Salvar agora") }
+                if (b != null) OutlinedButton(onClick = { confirmCloud = true }, enabled = busy == null) { Text("Restaurar") }
+            }
+        } else {
+            Note("Entre com Google e a Lume guarda o backup na sua conta. No celular novo é só entrar com a mesma conta que ela pergunta se quer restaurar.")
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = onPickAccount, enabled = !vm.signingIn && vm.cloudAvailable) { Text(if (vm.signingIn) "Entrando…" else "Entrar com Google") }
+        }
+    }
+    Card("📄 Em arquivo") {
+        Note("Salve um arquivo de backup no celular, no Google Drive ou mande para você mesmo. Funciona sem conta.")
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { save.launch("lume-backup-${java.time.LocalDate.now()}.json") }, enabled = busy == null) { Text("Salvar arquivo") }
+            OutlinedButton(onClick = { load.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = busy == null) { Text("Restaurar arquivo") }
+        }
+    }
+    Card("O que vai no backup") {
+        listOf("⏰ Rotina (horários e avisos)", "💬 Chats com a Lume", "💡 Memória da Lume", "⭐ Apps favoritos e preferências").forEach {
+            Text(it, color = C.text, modifier = Modifier.padding(vertical = 3.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Note("Restaurar nunca apaga nada: só coloca de volta o que estiver faltando.")
+    }
+
+    if (confirmCloud) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmCloud = false },
+        title = { Text("Restaurar backup?") },
+        text = { Text("Os horários, chats e memórias do backup voltam para este celular. Nada do que já está aqui será apagado.") },
+        confirmButton = { TextButton(onClick = { confirmCloud = false; vm.restoreFromCloud() }) { Text("Restaurar") } },
+        dismissButton = { TextButton(onClick = { confirmCloud = false }) { Text("Cancelar") } },
+    )
+}
+
+// ---------------- Limpeza ----------------
+
+@Composable
+private fun CleanupPage(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        vm.loadCleanup() // volta da tela de desinstalar: atualiza a lista
+        onPauseOrDispose { }
+    }
+    val list = vm.unusedApps
+    when {
+        !vm.hasUsageAccess -> Card("Permissão") {
+            Note("Para saber quais apps você não abre, a Lume precisa do acesso ao uso (o mesmo do Tempo de tela). Os dados ficam só no celular.")
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = { Usage.openSettings(ctx) }) { Text("Permitir acesso") }
+        }
+        list == null -> Card { Note("Procurando apps parados…") }
+        list.isEmpty() -> Card {
+            Text("🎉 Tudo limpo!", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Note("Nenhum app parado há mais de ${com.lume.launcher.data.Cleanup.DAYS} dias.")
+        }
+        else -> {
+            val total = list.sumOf { it.bytes }
+            Card {
+                Text("${list.size} app${if (list.size > 1) "s" else ""} parado${if (list.size > 1) "s" else ""}", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                if (total > 0) Text("Desinstalando, libera cerca de ${com.lume.launcher.data.Cleanup.size(total)}", color = C.accentText, fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                Note("Apps que você não abre há mais de ${com.lume.launcher.data.Cleanup.DAYS} dias. Toque em Manter para não ver mais um app aqui.")
+            }
+            Card {
+                list.forEachIndexed { i, a ->
+                    if (i > 0) HorizontalDivider(color = C.text.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 4.dp))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.Image(a.icon, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(a.label, color = C.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOf(com.lume.launcher.data.Cleanup.idleText(a), com.lume.launcher.data.Cleanup.size(a.bytes)).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "Manter", color = C.accentText, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(6.dp)).clickable { vm.keepApp(a.pkg) }.padding(vertical = 2.dp)
+                            )
+                        }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Warn.copy(alpha = 0.15f))
+                                .clickable { com.lume.launcher.data.Apps.uninstall(ctx, a.pkg) }.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) { Text("Desinstalar", color = Warn, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------- Utilidades ----------------
 
 private fun isDefaultLauncher(ctx: android.content.Context) =
@@ -378,4 +570,6 @@ private fun svgIcon(name: String, d: String): ImageVector =
 val IconImage by lazy { svgIcon("image", "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z") }
 private val IconSparkles by lazy { svgIcon("sparkles", "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9zM11.5,9.5L9,4 6.5,9.5 1,12l5.5,2.5L9,20l2.5,-5.5L17,12l-5.5,-2.5zM19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15z") }
 private val IconBulb by lazy { svgIcon("bulb", "M9,21c0,0.55 0.45,1 1,1h4c0.55,0 1,-0.45 1,-1v-1H9v1zM12,2C8.14,2 5,5.14 5,9c0,2.38 1.19,4.47 3,5.74V17c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1v-2.26c1.81,-1.27 3,-3.36 3,-5.74 0,-3.86 -3.14,-7 -7,-7z") }
+private val IconCloud by lazy { svgIcon("cloud", "M19.35,10.04C18.67,6.59 15.64,4 12,4 9.11,4 6.6,5.64 5.35,8.04 2.34,8.36 0,10.91 0,14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5 0,-2.64 -2.05,-4.78 -4.65,-4.96z") }
+private val IconBroom by lazy { svgIcon("broom", "M15,16h4v2h-4zM15,8h7v2h-7zM15,12h6v2h-6zM3,18c0,1.1 0.9,2 2,2h6c1.1,0 2,-0.9 2,-2L13,8L3,8v10zM14,5h-3l-1,-1L6,4L5,5L2,5v2h12z") }
 private val IconTimer by lazy { svgIcon("timer", "M15,1H9v2h6V1zM11,14h2V8h-2v6zM19.03,7.39l1.42,-1.42c-0.43,-0.51 -0.9,-0.99 -1.41,-1.41l-1.42,1.42C16.07,4.74 14.12,4 12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9 9,-4.03 9,-9c0,-2.12 -0.74,-4.07 -1.97,-5.61zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z") }

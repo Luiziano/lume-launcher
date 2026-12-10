@@ -50,13 +50,22 @@ class MainActivity : ComponentActivity() {
         vm.refreshUsage()
         vm.checkUpdate(manual = false)
         vm.loadRoutines()
+        vm.bindReminderUpdates()
+        vm.autoBackup()
     }
 
-    /** Tocou num aviso da rotina: abre direto na tela Rotina. */
+    /** Veio de fora: aviso da rotina, janela de voz ("continuar no chat") ou a IA abrindo a Limpeza. */
     private fun openFrom(intent: Intent?): Boolean {
-        if (intent?.getStringExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN) != "rotina") return false
+        val target = intent?.getStringExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN) ?: return false
         intent.removeExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN)
-        if (vm.screen != Screen.Login) vm.screen = Screen.Routine
+        if (vm.screen == Screen.Login) return true
+        when (target) {
+            "rotina" -> vm.screen = Screen.Routine
+            "chat" -> intent.getLongExtra(com.lume.launcher.voice.AssistActivity.EXTRA_CHAT, -1L).takeIf { it > 0 }
+                ?.let(vm::openChatFromOutside) ?: run { vm.screen = Screen.Chat }
+            "limpeza", "backup", "voz" -> { vm.settingsPageRequest = target; vm.screen = Screen.Settings }
+            else -> return false
+        }
         return true
     }
 

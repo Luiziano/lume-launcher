@@ -227,6 +227,33 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 4) {
         writableDatabase.delete("memories", "id=?", arrayOf(id))
     }
 
+    // ---------- Backup ----------
+    data class ChatRow(val id: Long, val title: String, val createdAt: Long, val updatedAt: Long)
+
+    fun chatRows(user: String): List<ChatRow> =
+        readableDatabase.rawQuery(
+            "SELECT id, title, created_at, updated_at FROM chats WHERE user_email=? ORDER BY updated_at DESC", arrayOf(user)
+        ).use { c -> buildList { while (c.moveToNext()) add(ChatRow(c.getLong(0), c.getString(1), c.getLong(2), c.getLong(3))) } }
+
+    /** Coloca de volta um chat do backup, com as datas originais. */
+    fun restoreChat(user: String, title: String, createdAt: Long, updatedAt: Long, messages: List<ChatMessage>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val id = db.insert("chats", null, ContentValues().apply {
+                put("user_email", user); put("title", title); put("created_at", createdAt); put("updated_at", updatedAt)
+            })
+            messages.forEach { m ->
+                db.insert("messages", null, ContentValues().apply {
+                    put("user_email", user); put("chat_id", id); put("role", m.role); put("text", m.text); put("created_at", m.createdAt)
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     companion object {
         @Volatile private var instance: Db? = null
         /** Um banco só para o app todo (tela, lembretes e ações da IA). */

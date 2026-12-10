@@ -33,4 +33,24 @@ class Prefs(context: Context) {
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) = sp.edit().putLong("last_update_check", v).apply()
+
+    /** Último backup (na nuvem ou em arquivo), em ms. */
+    var lastBackup: Long
+        get() = sp.getLong("last_backup", 0L)
+        set(v) = sp.edit().putLong("last_backup", v).apply()
+
+    /** Já perguntou se quer restaurar o backup da nuvem nesta conta. */
+    var restoreAsked: Boolean
+        get() = sp.getBoolean("restore_asked", false)
+        set(v) = sp.edit().putBoolean("restore_asked", v).apply()
+
+    /** A Lume responde falando quando a pergunta foi por voz. */
+    var voiceSpeak: Boolean
+        get() = sp.getBoolean("voice_speak", true)
+        set(v) = sp.edit().putBoolean("voice_speak", v).apply()
+
+    /** Apps que a pessoa decidiu manter (não aparecem mais na limpeza). */
+    var cleanupKeep: Set<String>
+        get() = sp.getStringSet("cleanup_keep", emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet("cleanup_keep", v).apply()
 }

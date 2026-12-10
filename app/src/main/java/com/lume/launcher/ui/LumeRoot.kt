@@ -44,6 +44,21 @@ fun LumeRoot(vm: LumeViewModel, onPickAccount: () -> Unit, onVoice: () -> Unit) 
     LaunchedEffect(vm.toast) {
         vm.toast?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); vm.toast = null }
     }
+    // Celular novo com backup na nuvem: pergunta se quer trazer tudo de volta.
+    vm.restoreOffer?.let { b ->
+        if (vm.screen != Screen.Login) androidx.compose.material3.AlertDialog(
+            onDismissRequest = vm::dismissRestoreOffer,
+            title = { androidx.compose.material3.Text("Restaurar seu backup?") },
+            text = {
+                androidx.compose.material3.Text(
+                    "Encontrei um backup na sua conta" + (if (b.device.isNotBlank()) " (${b.device})" else "") +
+                        " com ${b.routines} horários da rotina e ${b.chats} chats. Quer trazer tudo para este celular?"
+                )
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = vm::restoreFromCloud) { androidx.compose.material3.Text("Restaurar") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = vm::dismissRestoreOffer) { androidx.compose.material3.Text("Agora não") } },
+        )
+    }
     // Launcher nunca fecha com "voltar": sempre retorna à tela inicial.
     BackHandler { if (vm.screen != Screen.Login) vm.screen = Screen.Home }
 

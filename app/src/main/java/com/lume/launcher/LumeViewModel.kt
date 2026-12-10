@@ -176,11 +176,210 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         }
         reloadUserData()
         loadLibrary()
-        Reminders.onChanged = { loadRoutines() }
+        offerRestore()
     }
 
+    private val onRoutineChanged: () -> Unit = { loadRoutines() }
+
+    /** Só a tela principal escuta o botão "Feito" das notificações (a janela de voz não). */
+    fun bindReminderUpdates() { Reminders.onChanged = onRoutineChanged }
+
     override fun onCleared() {
-        Reminders.onChanged = null
+        if (Reminders.onChanged === onRoutineChanged) Reminders.onChanged = null
+    }
+
+    // ---------- Voz (janela da Lume por cima de qualquer app) ----------
+    /** A pergunta veio por voz: respostas curtas, boas de ouvir. */
+    var voiceMode by mutableStateOf(false)
+    var voiceSpeak by mutableStateOf(prefs.voiceSpeak)
+        private set
+
+    fun changeVoiceSpeak(on: Boolean) { voiceSpeak = on; prefs.voiceSpeak = on }
+
+    /** Abriu um chat vindo de fora (janela de voz): recarrega a lista e entra nele. */
+    fun openChatFromOutside(id: Long) {
+        viewModelScope.launch {
+            refreshChats()
+            chatId = null
+            openChat(id)
+            screen = Screen.Chat
+        }
+    }
+
+    /** Pedido para abrir uma página das configurações (ex.: a IA abriu a Limpeza). */
+    var settingsPageRequest by mutableStateOf<String?>(null)
+
+    // ---------- Limpeza (apps parados) ----------
+    var unusedApps by mutableStateOf<List<com.lume.launcher.data.UnusedApp>?>(null)
+        private set
+    var loadingCleanup by mutableStateOf(false)
+        private set
+
+    fun loadCleanup() {
+        val app = getApplication<Application>()
+        hasUsageAccess = Usage.hasAccess(app)
+        if (!hasUsageAccess || loadingCleanup) return
+        loadingCleanup = true
+        viewModelScope.launch {
+            unusedApps = withContext(Dispatchers.IO) {
+                runCatching { com.lume.launcher.data.Cleanup.unused(app, prefs.cleanupKeep) }.getOrDefault(emptyList())
+            }
+            loadingCleanup = false
+        }
+    }
+
+    fun keepApp(pkg: String) {
+        prefs.cleanupKeep = prefs.cleanupKeep + pkg
+        unusedApps = unusedApps?.filter { it.pkg != pkg }
+    }
+
+    // ---------- Backup ----------
+    var lastBackup by mutableStateOf(prefs.lastBackup)
+        private set
+    var cloudBackup by mutableStateOf<com.lume.launcher.data.Backup.Info?>(null)
+        private set
+    var backupBusy by mutableStateOf<String?>(null)
+        private set
+    /** Achou um backup na nuvem e este celular está vazio: pergunta se quer restaurar. */
+    var restoreOffer by mutableStateOf<com.lume.launcher.data.Backup.Info?>(null)
+        private set
+
+    private suspend fun buildBackup(): org.json.JSONObject {
+        val user = userKey
+        val mems = memories
+        return withContext(Dispatchers.IO) { com.lume.launcher.data.Backup.build(getApplication(), user, mems) }
+    }
+
+    private fun markBackedUp() {
+        lastBackup = System.currentTimeMillis()
+        prefs.lastBackup = lastBackup
+    }
+
+    fun refreshCloudBackup() {
+        if (!cloudOn) return
+        viewModelScope.launch { cloudBackup = runCatching { Cloud.backupInfo() }.getOrNull() }
+    }
+
+    fun backupNow() {
+        if (backupBusy != null) return
+        if (!cloudOn) { toast = "Entre com Google para salvar na nuvem"; return }
+        backupBusy = "Salvando…"
+        viewModelScope.launch {
+            try {
+                val json = buildBackup()
+                Cloud.saveBackup(json)
+                markBackedUp()
+                cloudBackup = com.lume.launcher.data.Backup.info(json)
+                toast = "Backup salvo na nuvem ☁️"
+            } catch (e: Exception) {
+                toast = "Não deu para salvar o backup: ${e.message}"
+            } finally {
+                backupBusy = null
+            }
+        }
+    }
+
+    /** Uma vez por dia, quando abre a Lume, salva o backup sozinho. */
+    fun autoBackup() {
+        if (!cloudOn || backupBusy != null) return
+        if (System.currentTimeMillis() - prefs.lastBackup < 24 * 60 * 60 * 1000L) return
+        if (routines.isEmpty() && chats.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { val json = buildBackup(); Cloud.saveBackup(json); cloudBackup = com.lume.launcher.data.Backup.info(json) }
+                .onSuccess { markBackedUp() }
+        }
+    }
+
+    private suspend fun restoreJson(json: org.json.JSONObject): String {
+        val user = userKey
+        val existing = memories
+        val toAdd = mutableListOf<Pair<String, String>>()
+        val r = withContext(Dispatchers.IO) {
+            com.lume.launcher.data.Backup.restore(getApplication(), user, json, { t, k -> toAdd += t to k }, existing)
+        }
+        toAdd.forEach { (t, k) -> addMemory(user, t, k) }
+        favorites = prefs.favorites
+        voiceSpeak = prefs.voiceSpeak
+        chats = withContext(Dispatchers.IO) { db.chats(user) }
+        if (toAdd.isNotEmpty()) memories = loadMemories(user)
+        afterRoutineChange()
+        val parts = listOfNotNull(
+            r.routines.takeIf { it > 0 }?.let { "$it horário${if (it > 1) "s" else ""}" },
+            r.chats.takeIf { it > 0 }?.let { "$it chat${if (it > 1) "s" else ""}" },
+            r.memories.takeIf { it > 0 }?.let { "$it lembrança${if (it > 1) "s" else ""}" },
+        )
+        return if (parts.isEmpty()) "Tudo já estava igual, nada para restaurar." else "Restaurado: " + parts.joinToString(", ")
+    }
+
+    fun restoreFromCloud() {
+        if (backupBusy != null) return
+        restoreOffer = null
+        prefs.restoreAsked = true
+        backupBusy = "Restaurando…"
+        viewModelScope.launch {
+            try {
+                val json = Cloud.loadBackup() ?: run { toast = "Nenhum backup na nuvem ainda."; return@launch }
+                toast = restoreJson(json)
+            } catch (e: Exception) {
+                toast = "Não deu para restaurar: ${e.message}"
+            } finally {
+                backupBusy = null
+            }
+        }
+    }
+
+    fun dismissRestoreOffer() {
+        restoreOffer = null
+        prefs.restoreAsked = true
+    }
+
+    /** Depois de entrar com Google num celular novo (sem rotina e sem chats), oferece o backup. */
+    private fun offerRestore() {
+        if (!cloudOn || prefs.restoreAsked) return
+        viewModelScope.launch {
+            val info = runCatching { Cloud.backupInfo() }.getOrNull() ?: return@launch
+            cloudBackup = info
+            val user = userKey
+            val empty = withContext(Dispatchers.IO) { db.routines(user).isEmpty() && db.chats(user).isEmpty() }
+            if (empty) restoreOffer = info else prefs.restoreAsked = true
+        }
+    }
+
+    fun exportBackup(uri: android.net.Uri) {
+        if (backupBusy != null) return
+        backupBusy = "Salvando…"
+        viewModelScope.launch {
+            try {
+                val json = buildBackup()
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toString(1).toByteArray()) }
+                }
+                markBackedUp()
+                toast = "Backup salvo no arquivo ✓"
+            } catch (e: Exception) {
+                toast = "Não deu para salvar o arquivo: ${e.message}"
+            } finally {
+                backupBusy = null
+            }
+        }
+    }
+
+    fun importBackup(uri: android.net.Uri) {
+        if (backupBusy != null) return
+        backupBusy = "Restaurando…"
+        viewModelScope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+                val json = runCatching { org.json.JSONObject(text) }.getOrElse { throw IllegalArgumentException("Este arquivo não é um backup da Lume.") }
+                toast = restoreJson(json)
+            } catch (e: Exception) {
+                toast = e.message ?: "Não deu para restaurar"
+            } finally {
+                backupBusy = null
+            }
+        }
     }
 
     // ---------- Conta ----------
@@ -211,6 +410,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 cloudOn = true
                 onAccountChosen(email)
                 migrateLocalMemories(listOf(before, email, "local").distinct())
+                offerRestore()
             } catch (e: Exception) {
                 toast = e.message ?: "Não foi possível entrar"
             } finally {
@@ -303,6 +503,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             hasUsageAccess = Usage.hasAccess(app)
             if (hasUsageAccess) usage = withContext(Dispatchers.IO) { runCatching { Usage.summary(app) }.getOrNull() }
+            if (hasUsageAccess && unusedApps == null) loadCleanup()
             // A cada 3 horas, o resumo de uso vai para a nuvem (a Lume aprende a rotina de apps).
             val u = usage
             if (cloudOn && u != null && System.currentTimeMillis() - prefs.lastUsageSync > 3 * 60 * 60 * 1000L) {
@@ -488,6 +689,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Não repita fatos que já estão na memória. Use a memória com naturalidade, sem ficar listando o que sabe.
             ${if (newChat) "TÍTULO: esta é a primeira mensagem de um chat novo. Coloque também no FINAL uma linha [[titulo: assunto em 2 a 5 palavras]] que resuma o assunto deste chat." else "Este chat é sobre um assunto específico: mantenha o foco nele (a memória sobre o usuário vale para todos os chats)."}
             Essas linhas [[...]] são escondidas do usuário.
+            ${unusedApps?.takeIf { it.isNotEmpty() }?.let { l -> "APPS PARADOS (sem abrir há 30+ dias, a pessoa pode desinstalar pela ação \"limpeza\"): " + l.take(15).joinToString { it.label } } ?: ""}
+            ${if (voiceMode) "MODO VOZ: o usuário está falando com você por voz, fora do launcher. Responda em 1 a 3 frases curtas e naturais para serem lidas em voz alta, sem listas, títulos, emojis ou markdown." else ""}
         """.trimIndent()
     }
 
