@@ -18,6 +18,8 @@ import com.lume.launcher.data.ChatMessage
 import com.lume.launcher.data.Db
 import com.lume.launcher.data.Memory
 import com.lume.launcher.data.Prefs
+import com.lume.launcher.data.Routine
+import com.lume.launcher.routine.Reminders
 import com.lume.launcher.data.Usage
 import com.lume.launcher.data.UsageSummary
 import com.lume.launcher.update.Release
@@ -29,7 +31,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-enum class Screen { Login, Home, Drawer, Chat, Settings }
+enum class Screen { Login, Home, Drawer, Routine, Chat, Settings }
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -39,7 +41,7 @@ sealed interface UpdateState {
 
 class LumeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
-    private val db = Db(app)
+    private val db = Db.get(app)
 
     var account by mutableStateOf(prefs.accountEmail)
         private set
@@ -85,6 +87,60 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
 
     private val userKey get() = account ?: "local"
 
+    // ---------- Rotina (horários do dia) ----------
+    var routines by mutableStateOf<List<Routine>>(emptyList())
+        private set
+    /** Horários marcados como feitos hoje, e de que dia é essa lista (vira à meia-noite). */
+    var doneToday by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    var doneDate by mutableStateOf("")
+        private set
+
+    fun loadRoutines() {
+        val user = userKey
+        viewModelScope.launch {
+            val day = Reminders.today()
+            val (list, done) = withContext(Dispatchers.IO) { db.routines(user) to db.doneOn(day) }
+            routines = list
+            doneToday = done
+            doneDate = day
+        }
+    }
+
+    private fun afterRoutineChange() {
+        val app = getApplication<Application>()
+        loadRoutines()
+        viewModelScope.launch(Dispatchers.IO) { Reminders.schedule(app) }
+    }
+
+    fun saveRoutine(r: Routine) {
+        val user = userKey
+        val clean = r.copy(title = r.title.trim().take(40).ifEmpty { "Horário" })
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.saveRoutine(user, clean) }
+            afterRoutineChange()
+            toast = if (r.id == 0L) "${clean.emoji} ${clean.title} adicionado à rotina" else null
+        }
+    }
+
+    fun deleteRoutine(id: Long) {
+        routines = routines.filter { it.id != id }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.deleteRoutine(id) }
+            afterRoutineChange()
+        }
+    }
+
+    fun toggleDone(id: Long) {
+        val day = Reminders.today()
+        val done = id !in doneToday
+        doneToday = if (done) doneToday + id else doneToday - id
+        viewModelScope.launch(Dispatchers.IO) { db.setDone(id, day, done) }
+        if (done) runCatching {
+            getApplication<Application>().getSystemService(android.app.NotificationManager::class.java).cancel(id.toInt())
+        }
+    }
+
     /** A engrenagem saiu da tela inicial: mostra uma dica até a pessoa abrir as configurações uma vez. */
     var showSettingsHint by mutableStateOf(!prefs.settingsHintSeen)
         private set
@@ -120,6 +176,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         }
         reloadUserData()
         loadLibrary()
+        Reminders.onChanged = { loadRoutines() }
+    }
+
+    override fun onCleared() {
+        Reminders.onChanged = null
     }
 
     // ---------- Conta ----------
@@ -187,6 +248,8 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             messages.clear()
             memories = loadMemories(user)
         }
+        loadRoutines()
+        viewModelScope.launch(Dispatchers.IO) { Reminders.schedule(getApplication()) }
     }
 
     private suspend fun loadMemories(user: String = userKey): List<Memory> =
@@ -335,6 +398,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 val results = withContext(Dispatchers.IO) {
                     actions.map { Actions.run(getApplication(), it, apps, library?.items.orEmpty()) }
                 }
+                if (actions.any { it.contains("rotina") }) loadRoutines()
                 TITLE_TAG.find(reply)?.groupValues?.get(1)?.trim()?.trim('"', '.')?.takeIf { isNew && it.length in 2..60 }?.let { title ->
                     withContext(Dispatchers.IO) { db.renameChat(cid, title) }
                 }
@@ -360,6 +424,13 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun daysText(days: Int): String = when (days) {
+        Routine.EVERY_DAY -> "todo dia"
+        Routine.WEEKDAYS -> "seg a sex"
+        Routine.WEEKEND -> "fim de semana"
+        else -> listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom").filterIndexed { i, _ -> days and (1 shl i) != 0 }.joinToString(", ")
+    }
+
     private fun shortTitle(t: String): String {
         val one = t.replace(Regex("\\s+"), " ").trim()
         return if (one.length <= 38) one else one.take(36).substringBeforeLast(" ").ifBlank { one.take(36) } + "…"
@@ -377,6 +448,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             if (u.weekTop.isNotEmpty()) append("Mais usados na semana: " + u.weekTop.joinToString { "${it.first} (${it.second / 60_000} min)" } + ".")
         }
         val installed = apps.joinToString(", ") { it.label }
+        val routineText = if (routines.isEmpty()) "(nenhum horário ainda)" else routines.joinToString("\n") { r ->
+            "- %02d:%02d ${r.emoji} ${r.title}".format(r.hour, r.minute) +
+                (if (r.duration > 0) " (${Reminders.durationText(r.duration)})" else "") + " · " + daysText(r.days) +
+                (if (r.id in doneToday) " · já feito hoje" else "")
+        }
         return """
             Você é a Lume, a assistente pessoal e agente que vive dentro do launcher (tela inicial) do celular Android do usuário.
             Você conversa, ajuda no dia a dia (rotina, planos, lembretes, dúvidas, ideias) e também FAZ coisas no celular.
@@ -389,6 +465,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
 
             USO DO CELULAR: $usageText
             APPS INSTALADOS: $installed
+
+            ROTINA DO USUÁRIO (tela "Rotina" do launcher, com avisos no horário):
+            $routineText
+            Para criar/alterar/apagar horários da rotina use as ações "rotina" e "apagar_rotina". Para montar uma rotina,
+            pergunte o essencial (horários de acordar, trabalho/estudo, treino, dormir) e depois crie vários horários de uma vez.
 
             AÇÕES NO CELULAR: quando o usuário pedir para fazer algo que está na lista abaixo, faça de verdade colocando no FINAL
             da resposta uma linha [[acao: {json}]] por ação, com JSON válido, e diga em poucas palavras o que fez.

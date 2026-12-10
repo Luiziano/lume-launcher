@@ -36,6 +36,8 @@ object Actions {
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
         {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}
         {"tipo":"configuracao","qual":"wifi"}   (qual: wifi, bluetooth, som, tela, bateria, apps, geral)
+        {"tipo":"rotina","titulo":"Treinar","emoji":"💪","hora":18,"minuto":0,"duracao":60,"dias":["seg","qua","sex"],"avisar":true,"antes":10}   (cria ou atualiza um horário da rotina; dias opcional = todo dia; duracao em minutos, 0 = sem duração; antes = avisar quantos minutos antes)
+        {"tipo":"apagar_rotina","titulo":"Treinar"}
     """.trimIndent()
 
     val TAG = Regex("""\[\[\s*a[cç][aã]o\s*:(.*?)]]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -112,6 +114,17 @@ object Actions {
                 }
                 start(ctx, Intent(action)); "Abrindo as configurações"
             }
+            "rotina" -> routine(ctx, a)
+            "apagar_rotina" -> {
+                val db = com.lume.launcher.data.Db.get(ctx)
+                val user = com.lume.launcher.routine.Reminders.user(ctx)
+                val n = norm(a.optString("titulo"))
+                val r = db.routines(user).firstOrNull { norm(it.title) == n } ?: db.routines(user).firstOrNull { norm(it.title).contains(n) && n.isNotBlank() }
+                    ?: error("Não achei “${a.optString("titulo")}” na rotina")
+                db.deleteRoutine(r.id)
+                com.lume.launcher.routine.Reminders.schedule(ctx)
+                "${r.title} saiu da rotina"
+            }
             else -> error("Ação desconhecida: $tipo")
         }
     }
@@ -129,6 +142,31 @@ object Actions {
         start(ctx, i)
         return "Alarme criado para %02d:%02d".format(h, m) + if (days.isNotEmpty()) " (repete)" else ""
     }
+
+    /** Cria (ou atualiza, se já houver um com o mesmo nome) um horário da rotina. */
+    private fun routine(ctx: Context, a: JSONObject): String {
+        val db = com.lume.launcher.data.Db.get(ctx)
+        val user = com.lume.launcher.routine.Reminders.user(ctx)
+        val title = a.optString("titulo").trim().take(40).ifEmpty { error("Falta o nome do horário") }
+        val h = a.optInt("hora", -1).also { require(it in 0..23) { "Hora inválida" } }
+        val m = a.optInt("minuto", 0).coerceIn(0, 59)
+        val bits = a.optJSONArray("dias")?.let { arr ->
+            (0 until arr.length()).mapNotNull { ROUTINE_DAYS[norm(arr.optString(it)).take(3)] }.fold(0) { acc, b -> acc or (1 shl b) }
+        }?.takeIf { it != 0 } ?: com.lume.launcher.data.Routine.EVERY_DAY
+        val existing = db.routines(user).firstOrNull { norm(it.title) == norm(title) }
+        val r = com.lume.launcher.data.Routine(
+            id = existing?.id ?: 0, title = title,
+            emoji = a.optString("emoji").trim().ifEmpty { existing?.emoji ?: "⏰" }.take(8),
+            hour = h, minute = m,
+            duration = a.optInt("duracao", existing?.duration ?: 0).coerceIn(0, 24 * 60),
+            days = bits, remind = a.optBoolean("avisar", true), before = a.optInt("antes", 0).coerceIn(0, 120),
+        )
+        db.saveRoutine(user, r)
+        com.lume.launcher.routine.Reminders.schedule(ctx)
+        return "${r.emoji} ${r.title} às %02d:%02d na rotina".format(h, m)
+    }
+
+    private val ROUTINE_DAYS = mapOf("seg" to 0, "ter" to 1, "qua" to 2, "qui" to 3, "sex" to 4, "sab" to 5, "dom" to 6)
 
     private val DAYS = mapOf(
         "dom" to java.util.Calendar.SUNDAY, "seg" to java.util.Calendar.MONDAY, "ter" to java.util.Calendar.TUESDAY,

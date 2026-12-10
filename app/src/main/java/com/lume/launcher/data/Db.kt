@@ -10,10 +10,34 @@ data class Chat(val id: Long, val title: String, val updatedAt: Long)
 data class Memory(val id: String, val text: String, val kind: String, val createdAt: Long)
 
 /**
+ * Um horário fixo da rotina (treinar, tomar banho…).
+ * days: bits de segunda (bit 0) a domingo (bit 6). before: avisar quantos minutos antes.
+ */
+data class Routine(
+    val id: Long = 0,
+    val title: String,
+    val emoji: String,
+    val hour: Int,
+    val minute: Int,
+    val duration: Int = 0,
+    val days: Int = Routine.EVERY_DAY,
+    val remind: Boolean = true,
+    val before: Int = 0,
+) {
+    val minuteOfDay get() = hour * 60 + minute
+    fun on(dayOfWeek: java.time.DayOfWeek) = days and (1 shl (dayOfWeek.value - 1)) != 0
+    companion object {
+        const val EVERY_DAY = 0b1111111
+        const val WEEKDAYS = 0b0011111
+        const val WEEKEND = 0b1100000
+    }
+}
+
+/**
  * Banco de dados local do usuário. Tudo é separado por e-mail da conta,
  * então já está pronto para vários usuários no futuro.
  */
-class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 3) {
+class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -43,6 +67,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 3) {
                 kind TEXT NOT NULL DEFAULT 'geral',
                 created_at INTEGER NOT NULL)"""
         )
+        createRoutines(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -61,6 +86,64 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 3) {
                 db.update("messages", ContentValues().apply { put("chat_id", id) }, "user_email=?", arrayOf(user))
             }
         }
+        if (oldVersion < 4) createRoutines(db)
+    }
+
+    private fun createRoutines(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE routines(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_email TEXT NOT NULL,
+                title TEXT NOT NULL,
+                emoji TEXT NOT NULL,
+                hour INTEGER NOT NULL,
+                minute INTEGER NOT NULL,
+                duration INTEGER NOT NULL DEFAULT 0,
+                days INTEGER NOT NULL DEFAULT 127,
+                remind INTEGER NOT NULL DEFAULT 1,
+                remind_before INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL)"""
+        )
+        // Quais horários foram feitos em cada dia (day = 2026-12-09).
+        db.execSQL("CREATE TABLE routine_done(routine_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY(routine_id, day))")
+    }
+
+    // ---------- Rotina ----------
+    fun routines(user: String): List<Routine> =
+        readableDatabase.rawQuery(
+            "SELECT id, title, emoji, hour, minute, duration, days, remind, remind_before FROM routines WHERE user_email=? ORDER BY hour, minute",
+            arrayOf(user)
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(
+                    Routine(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), c.getInt(7) == 1, c.getInt(8))
+                )
+            }
+        }
+
+    private fun Routine.values(user: String?) = ContentValues().apply {
+        user?.let { put("user_email", it); put("created_at", System.currentTimeMillis()) }
+        put("title", title); put("emoji", emoji); put("hour", hour); put("minute", minute)
+        put("duration", duration); put("days", days); put("remind", if (remind) 1 else 0); put("remind_before", before)
+    }
+
+    fun saveRoutine(user: String, r: Routine): Long =
+        if (r.id == 0L) writableDatabase.insert("routines", null, r.values(user))
+        else { writableDatabase.update("routines", r.values(null), "id=?", arrayOf(r.id.toString())); r.id }
+
+    fun deleteRoutine(id: Long) {
+        writableDatabase.delete("routine_done", "routine_id=?", arrayOf(id.toString()))
+        writableDatabase.delete("routines", "id=?", arrayOf(id.toString()))
+    }
+
+    fun doneOn(day: String): Set<Long> =
+        readableDatabase.rawQuery("SELECT routine_id FROM routine_done WHERE day=?", arrayOf(day))
+            .use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    fun setDone(id: Long, day: String, done: Boolean) {
+        if (done) writableDatabase.insertWithOnConflict("routine_done", null,
+            ContentValues().apply { put("routine_id", id); put("day", day) }, SQLiteDatabase.CONFLICT_IGNORE)
+        else writableDatabase.delete("routine_done", "routine_id=? AND day=?", arrayOf(id.toString(), day))
     }
 
     private fun createChats(db: SQLiteDatabase) {
@@ -142,5 +225,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, "lume.db", null, 3) {
 
     fun deleteMemory(id: String) {
         writableDatabase.delete("memories", "id=?", arrayOf(id))
+    }
+
+    companion object {
+        @Volatile private var instance: Db? = null
+        /** Um banco só para o app todo (tela, lembretes e ações da IA). */
+        fun get(context: Context): Db = instance ?: synchronized(this) {
+            instance ?: Db(context.applicationContext).also { instance = it }
+        }
     }
 }

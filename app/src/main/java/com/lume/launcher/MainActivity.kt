@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
+        openFrom(intent)
         setContent {
             LumeTheme {
                 LumeRoot(vm, onPickAccount = ::pickAccount, onVoice = ::startVoice)
@@ -48,10 +49,20 @@ class MainActivity : ComponentActivity() {
         vm.refreshApps()
         vm.refreshUsage()
         vm.checkUpdate(manual = false)
+        vm.loadRoutines()
+    }
+
+    /** Tocou num aviso da rotina: abre direto na tela Rotina. */
+    private fun openFrom(intent: Intent?): Boolean {
+        if (intent?.getStringExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN) != "rotina") return false
+        intent.removeExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN)
+        if (vm.screen != Screen.Login) vm.screen = Screen.Routine
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (openFrom(intent)) return
         // Botão Home pressionado com o launcher aberto: volta para a tela inicial.
         if (vm.screen != Screen.Login) vm.screen = Screen.Home
     }

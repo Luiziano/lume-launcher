@@ -66,7 +66,10 @@ import java.util.Locale
 private val ptBR = Locale("pt", "BR")
 
 @Composable
-fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabled: Boolean = true) {
+fun HomeScreen(
+    vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabled: Boolean = true,
+    pager: DrawerDrag? = null, pagerEnabled: Boolean = true,
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -88,6 +91,15 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabl
                 orientation = Orientation.Vertical,
                 enabled = enabled,
                 onDragStopped = { v -> drawer.release(v) }
+            )
+            // Arrastar para o lado leva para a Rotina.
+            .then(
+                if (pager != null) Modifier.draggable(
+                    state = rememberDraggableState { pager.drag(it) },
+                    orientation = Orientation.Horizontal,
+                    enabled = pagerEnabled,
+                    onDragStopped = { v -> pager.release(v) }
+                ) else Modifier
             )
             .systemBarsPadding()
     ) {
@@ -124,6 +136,8 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabl
                 GreetingWidget(now, vm.firstName, Modifier.weight(1f))
                 UsageWidget(vm, Modifier.weight(1f)) { usageDialog = true }
             }
+            Spacer(Modifier.height(14.dp))
+            NextRoutinePill(vm, now)
 
             Spacer(Modifier.weight(1f))
 
@@ -145,7 +159,7 @@ fun HomeScreen(vm: LumeViewModel, onVoice: () -> Unit, drawer: DrawerDrag, enabl
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(Icons.Default.KeyboardArrowUp, null, tint = onWall.copy(alpha = 0.8f))
-                Text("deslize para ver os apps", color = onWall.copy(alpha = 0.8f), fontSize = 12.sp)
+                Text("deslize para cima: apps  ·  para o lado: rotina", color = onWall.copy(alpha = 0.8f), fontSize = 12.sp)
             }
         }
     }

@@ -325,7 +325,7 @@ private fun TopBar(
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+internal fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier.size(42.dp).clip(CircleShape).background(C.text.copy(alpha = 0.07f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -803,13 +803,13 @@ private fun AnnotatedString.Builder.inline(s: String, accent: Color, codeBg: Col
 
 // ---------------------------------------------------------------- Ícones
 
-private fun pathIcon(name: String, d: String): ImageVector =
+internal fun pathIcon(name: String, d: String): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(d).toNodes(), fill = SolidColor(Color.White)).build()
 
 private val IconChats by lazy { pathIcon("chats", "M21,6h-2v9H6v2c0,0.55 0.45,1 1,1h11l4,4V7c0,-0.55 -0.45,-1 -1,-1zM17,12V3c0,-0.55 -0.45,-1 -1,-1H3c-0.55,0 -1,0.45 -1,1v14l4,-4h10c0.55,0 1,-0.45 1,-1z") }
 private val IconCompose by lazy { pathIcon("compose", "M5,3C3.9,3 3,3.9 3,5v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7H5V5h7V3H5zM19.5,2.5l2,2L12,14h-2v-2L19.5,2.5z") }
 private val IconBubble by lazy { pathIcon("bubble", "M20,2H4c-1.1,0 -2,0.9 -2,2v18l4,-4h14c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2z") }
 private val IconCopy by lazy { pathIcon("copy", "M16,1H4c-1.1,0 -2,0.9 -2,2v14h2V3h12V1zM19,5H8c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2zM19,21H8V7h11v14z") }
-private val IconCheck by lazy { pathIcon("check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z") }
+internal val IconCheck by lazy { pathIcon("check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z") }
 private val IconStop by lazy { pathIcon("stop", "M6,6h12v12H6z") }
 private val IconArrowUp by lazy { pathIcon("up", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z") }

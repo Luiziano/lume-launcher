@@ -48,11 +48,12 @@ fun LumeRoot(vm: LumeViewModel, onPickAccount: () -> Unit, onVoice: () -> Unit) 
     BackHandler { if (vm.screen != Screen.Login) vm.screen = Screen.Home }
 
     // Início e gaveta são uma tela só (a gaveta acompanha o dedo), então contam como a mesma "página" aqui.
-    val page = if (vm.screen == Screen.Drawer) Screen.Home else vm.screen
+    // A Rotina fica ao lado do início (deslizar para o lado), então também faz parte dessa página.
+    val page = if (vm.screen == Screen.Drawer || vm.screen == Screen.Routine) Screen.Home else vm.screen
     AnimatedContent(targetState = page, transitionSpec = { screenTransition() }, label = "screen") { s ->
         when (s) {
             Screen.Login -> LoginScreen(vm, onPickAccount)
-            Screen.Home, Screen.Drawer -> HomeAndDrawer(vm, onVoice)
+            Screen.Home, Screen.Drawer, Screen.Routine -> HomePager(vm, onVoice)
             Screen.Chat -> ChatScreen(vm, onVoice)
             Screen.Settings -> SettingsScreen(vm, onPickAccount)
         }
@@ -82,6 +83,74 @@ private fun AnimatedContentTransitionScope<Screen>.screenTransition(): ContentTr
     }
 }
 
+private val pageSpring = spring<Float>(dampingRatio = 1f, stiffness = 600f)
+
+/**
+ * Início ⇄ Rotina, lado a lado: deslize para a esquerda para ver a rotina, para a direita para voltar.
+ * Mesmo esquema da gaveta: o dedo leva a tela e a velocidade ao soltar decide.
+ */
+@Composable
+private fun HomePager(vm: LumeViewModel, onVoice: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val x = remember { Animatable(if (vm.screen == Screen.Routine) 1f else 0f) }
+    var width by remember { mutableFloatStateOf(1000f) }
+    var dragging by remember { mutableStateOf(false) }
+    var routineReady by remember { mutableStateOf(vm.screen == Screen.Routine) }
+    val atHome by remember { derivedStateOf { x.value <= 0.001f } }
+    val atRoutine by remember { derivedStateOf { x.value >= 0.999f } }
+
+    LaunchedEffect(vm.screen) {
+        val target = if (vm.screen == Screen.Routine) 1f else 0f
+        if (target == 1f) routineReady = true
+        if (!dragging && x.targetValue != target) x.animateTo(target, pageSpring)
+    }
+
+    val ctrl = remember {
+        object : DrawerDrag {
+            override fun drag(dy: Float) {
+                dragging = true
+                routineReady = true
+                scope.launch { x.snapTo((x.value - dy / width).coerceIn(0f, 1f)) }
+            }
+            override fun release(velocityY: Float) {
+                dragging = false
+                val target = when {
+                    velocityY < -900f -> 1f
+                    velocityY > 900f -> 0f
+                    vm.screen == Screen.Routine -> if (x.value < 0.75f) 0f else 1f
+                    else -> if (x.value > 0.25f) 1f else 0f
+                }
+                vm.screen = if (target == 1f) Screen.Routine else Screen.Home
+                scope.launch { x.animateTo(target, pageSpring, initialVelocity = -velocityY / width) }
+            }
+            override val progress get() = x.value
+        }
+    }
+
+    Box(Modifier.fillMaxSize().onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }) {
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (atRoutine) Modifier.offset { IntOffset(100_000, 0) } else Modifier)
+                .graphicsLayer {
+                    val v = x.value
+                    translationX = -v * width * 0.25f
+                    alpha = 1f - v * 0.7f
+                }
+        ) {
+            HomeAndDrawer(vm, onVoice, ctrl)
+        }
+        if (routineReady) {
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (atHome) Modifier.offset { IntOffset(100_000, 0) } else Modifier)
+                    .graphicsLayer { translationX = (1f - x.value) * width }
+            ) {
+                RoutineScreen(vm, ctrl)
+            }
+        }
+    }
+}
+
 /** Fecha a gaveta mais rápido que o normal ao tocar num app (o app já está abrindo por cima). */
 private val drawerSpring = spring<Float>(dampingRatio = 1f, stiffness = 650f)
 
@@ -90,7 +159,7 @@ private val drawerSpring = spring<Float>(dampingRatio = 1f, stiffness = 650f)
  * O dedo controla o progresso diretamente; ao soltar, a velocidade decide se abre ou fecha.
  */
 @Composable
-private fun HomeAndDrawer(vm: LumeViewModel, onVoice: () -> Unit) {
+private fun HomeAndDrawer(vm: LumeViewModel, onVoice: () -> Unit, pager: DrawerDrag) {
     val scope = rememberCoroutineScope()
     val p = remember { Animatable(if (vm.screen == Screen.Drawer) 1f else 0f) }
     var travel by remember { mutableFloatStateOf(1000f) } // quantos px de arrasto vão de 0 a 1
@@ -137,7 +206,7 @@ private fun HomeAndDrawer(vm: LumeViewModel, onVoice: () -> Unit) {
             scaleX = sc; scaleY = sc
             alpha = (1f - v * 1.4f).coerceIn(0f, 1f)
         }) {
-            HomeScreen(vm, onVoice, ctrl, enabled = !full)
+            HomeScreen(vm, onVoice, ctrl, enabled = !full, pager = pager, pagerEnabled = hidden && vm.screen != Screen.Drawer)
         }
         if (drawerReady) {
             Box(
