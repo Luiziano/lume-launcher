@@ -169,7 +169,7 @@ fun HomeScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
                         WidgetGrid(
-                            items = layout.items, gap = listOf(8, 14, 22)[layout.gap].dp, editing = editing,
+                            items = layout.items, gap = listOf(8, 14, 22)[layout.gap].dp, editing = editing, align = layout.align, dense = layout.dense,
                             onMove = { from, to -> vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(from, to))) },
                             onRemove = { id -> removeHomeItem(vm, id) },
                             onOptions = { id -> vm.homeSheet = "item:$id" },

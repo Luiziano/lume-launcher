@@ -21,6 +21,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -106,16 +108,13 @@ private fun updateItem(vm: LumeViewModel, id: String, f: (HomeItem) -> HomeItem)
     vm.updateHome(l.copy(items = l.items.map { if (it.id == id) f(it) else it }))
 }
 
-/** Widgets que só fazem sentido em largura inteira. */
-private val fullOnly = setOf(WidgetType.ASK, WidgetType.ROUTINE, WidgetType.FAVORITES, WidgetType.STATUS, WidgetType.SPACER, WidgetType.ANDROID)
-
 /**
- * Grade de duas colunas: cada widget ocupa meia largura ou a linha inteira.
+ * Grade de 4 colunas: cada widget ocupa de 1 a 4 colunas, e as linhas se arrumam sozinhas.
  * No modo de edição os widgets tremem de leve e podem ser arrastados para trocar de lugar.
  */
 @Composable
 fun WidgetGrid(
-    items: List<HomeItem>, gap: Dp, editing: Boolean,
+    items: List<HomeItem>, gap: Dp, editing: Boolean, align: String, dense: Boolean,
     onMove: (Int, Int) -> Unit, onRemove: (String) -> Unit, onOptions: (String) -> Unit,
     content: @Composable (HomeItem) -> Unit,
 ) {
@@ -126,14 +125,16 @@ fun WidgetGrid(
     val list by rememberUpdatedState(items)
     val move by rememberUpdatedState(onMove)
     val haptic = LocalHapticFeedback.current
+    val appeared = remember { HashSet<String>() }
 
-    // Monta as linhas: dois widgets de meia largura lado a lado, os inteiros sozinhos.
-    val rows = remember(items) {
-        val out = mutableListOf<List<HomeItem>>(); var i = 0
-        while (i < items.size) {
-            val a = items[i]
-            if (a.span == 1 && i + 1 < items.size && items[i + 1].span == 1) { out += listOf(a, items[i + 1]); i += 2 }
-            else { out += listOf(a); i++ }
+    // Enche cada linha até 4 colunas; o que não cabe vai para a próxima.
+    // Com "encaixar", um widget que cabe num buraco de uma linha anterior vai para lá.
+    val rows = remember(items, dense) {
+        val out = mutableListOf<MutableList<HomeItem>>()
+        items.forEach { it ->
+            val room = if (dense) out.firstOrNull { r -> r.sumOf { x -> x.span } + it.span <= 4 }
+                       else out.lastOrNull()?.takeIf { r -> r.sumOf { x -> x.span } + it.span <= 4 }
+            if (room != null) room += it else out += mutableListOf(it)
         }
         out
     }
@@ -157,7 +158,7 @@ fun WidgetGrid(
         val from = list.indexOfFirst { it.id == id }; val to = list.indexOfFirst { it.id == target }
         if (from >= 0 && to >= 0) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); move(from, to) }
     }
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { gridRef[0] = it; cellRefs.keys.toList().forEach(::refresh) }
             // O arrasto fica na grade inteira: o widget pode mudar de linha sem perder o dedo.
@@ -177,15 +178,17 @@ fun WidgetGrid(
                 }
             }
     ) {
+        val cell = (maxWidth - gap * 3) / 4
+        val hAlign = when (align) { "centro" -> Alignment.CenterHorizontally; "fim" -> Alignment.End; else -> Alignment.Start }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
             rows.forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, hAlign), verticalAlignment = Alignment.Top) {
                     row.forEach { item ->
                         key(item.id) {
-                            val w = Modifier.weight(1f)
-                            Box(w.onGloballyPositioned { c -> cellRefs[item.id] = c; refresh(item.id) }) {
+                            Box(Modifier.width(cell * item.span + gap * (item.span - 1)).onGloballyPositioned { c -> cellRefs[item.id] = c; refresh(item.id) }) {
                                 EditableCell(
-                                    item = item, editing = editing, dragging = dragId == item.id,
+                                    item = item, index = items.indexOf(item), appeared = appeared,
+                                    editing = editing, dragging = dragId == item.id,
                                     translation = {
                                         if (dragId != item.id) Offset.Zero
                                         else dragStart + finger - (bounds[item.id]?.topLeft ?: dragStart)
@@ -195,8 +198,6 @@ fun WidgetGrid(
                             }
                         }
                     }
-                    // Meio widget sozinho na linha: guarda o espaço da outra metade.
-                    if (row.size == 1 && row[0].span == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -205,7 +206,7 @@ fun WidgetGrid(
 
 @Composable
 private fun EditableCell(
-    item: HomeItem, editing: Boolean, dragging: Boolean, translation: () -> Offset,
+    item: HomeItem, index: Int, appeared: MutableSet<String>, editing: Boolean, dragging: Boolean, translation: () -> Offset,
     onRemove: () -> Unit, onOptions: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -214,17 +215,29 @@ private fun EditableCell(
     val rot by wiggle.animateFloat(
         -0.7f, 0.7f, infiniteRepeatable(tween(260 + (phase % 60).toInt(), easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "rot"
     )
-    val scale by animateFloatAsState(if (dragging) 1.05f else if (editing) 0.95f else 1f, spring(dampingRatio = 0.6f, stiffness = 500f), label = "scale")
+    val scale by animateFloatAsState(if (dragging) 1.06f else if (editing) 0.94f else 1f, spring(dampingRatio = 0.6f, stiffness = 500f), label = "scale")
     val badge by animateFloatAsState(if (editing && !dragging) 1f else 0f, spring(dampingRatio = 0.55f), label = "badge")
+    // Entrada: os widgets sobem e aparecem um depois do outro.
+    val appear = remember { androidx.compose.animation.core.Animatable(if (item.id in appeared) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (appear.value < 1f) {
+            appeared += item.id
+            kotlinx.coroutines.delay(index.coerceAtMost(12) * 45L)
+            appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 260f))
+        }
+    }
+    val shape = RoundedCornerShape(cornerOf(LocalWidgetLook.current.layout) + 2.dp)
 
     Box(
         Modifier.zIndex(if (dragging) 10f else 0f)
             .graphicsLayer {
                 val t = translation()
-                translationX = t.x; translationY = t.y
-                scaleX = scale; scaleY = scale
+                val a = appear.value
+                translationX = t.x; translationY = t.y + (1f - a) * 60f
+                val s = scale * (0.86f + 0.14f * a)
+                scaleX = s; scaleY = s
                 rotationZ = if (editing && !dragging) rot else 0f
-                alpha = if (dragging) 0.92f else 1f
+                alpha = (if (dragging) 0.92f else 1f) * a.coerceIn(0f, 1f)
             }
     ) {
         content()
@@ -232,8 +245,8 @@ private fun EditableCell(
             // Camada por cima: no modo de edição o toque é para mexer no widget, não para usá-lo.
             Box(
                 Modifier.matchParentSize()
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, Color.White.copy(alpha = if (dragging) 0.8f else 0.35f), RoundedCornerShape(20.dp))
+                    .clip(shape)
+                    .border(if (dragging) 2.dp else 1.dp, Color.White.copy(alpha = if (dragging) 0.9f else 0.35f), shape)
                     .pointerInput(item.id) { detectTapGestures(onTap = { onOptions() }) }
             )
             // Bolinhas: tirar (esquerda) e ajustar (direita).
@@ -384,28 +397,39 @@ private fun ProviderRow(info: AppWidgetProviderInfo, onClick: () -> Unit) {
     }
 }
 
+private val widthNames = mapOf(1 to "¼", 2 to "½", 3 to "¾", 4 to "Inteira")
+private val heightNames = listOf("Pequeno", "Médio", "Grande", "Enorme")
+
 @Composable
 private fun ItemOptions(vm: LumeViewModel, item: HomeItem) {
     SheetTitle("${item.type.emoji}  ${item.type.title}", item.type.desc)
     val i = vm.homeLayout.items.indexOfFirst { it.id == item.id }
-    if (item.type !in fullOnly) {
+    val widths = item.type.widths.toList()
+    if (widths.size > 1) {
         Label("Largura")
-        Segmented(listOf("Metade", "Inteira"), item.span - 1) { v -> updateItem(vm, item.id) { it.copy(span = v + 1) } }
+        Segmented(widths.map { widthNames.getValue(it) }, widths.indexOf(item.span).coerceAtLeast(0)) { v -> updateItem(vm, item.id) { it.copy(span = widths[v]) } }
     }
-    if (item.type != WidgetType.ASK && item.type != WidgetType.ROUTINE && item.type != WidgetType.STATUS) {
-        Label("Altura")
-        Segmented(listOf("Baixo", "Normal", "Alto"), item.height) { v -> updateItem(vm, item.id) { it.copy(height = v) } }
+    if (item.type.sized) {
+        Label(if (item.type == WidgetType.CLOCK) "Tamanho" else "Altura")
+        Segmented(heightNames, item.height.coerceIn(0, 3)) { v -> updateItem(vm, item.id) { it.copy(height = v) } }
     }
     if (item.type.variants.isNotEmpty()) {
         Label("Estilo")
-        Segmented(item.type.variants, item.variant.coerceIn(0, item.type.variants.lastIndex)) { v -> updateItem(vm, item.id) { it.copy(variant = v) } }
+        Chips(item.type.variants, item.variant.coerceIn(0, item.type.variants.lastIndex)) { v -> updateItem(vm, item.id) { it.copy(variant = v) } }
+    }
+    if (item.type !in setOf(WidgetType.SPACER, WidgetType.ROUTINE, WidgetType.ANDROID)) {
+        Label("Visual")
+        SkinPicker(item.skin, item.tint, allowDefault = true) { s -> updateItem(vm, item.id) { it.copy(skin = s) } }
+        Label("Cor")
+        ColorPicker(item.tint, allowDefault = true) { c -> updateItem(vm, item.id) { it.copy(tint = c) } }
     }
     Label("Posição")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val last = vm.homeLayout.items.lastIndex
         OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, 0))) }, enabled = i > 0) { Text("⤒ Topo") }
-        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, i - 1))) }, enabled = i > 0) { Text("↑") }
-        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, i + 1))) }, enabled = i < vm.homeLayout.items.lastIndex) { Text("↓") }
-        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, vm.homeLayout.items.lastIndex))) }, enabled = i < vm.homeLayout.items.lastIndex) { Text("⤓ Fim") }
+        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, i - 1))) }, enabled = i > 0) { Text("←") }
+        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, i + 1))) }, enabled = i < last) { Text("→") }
+        OutlinedButton(onClick = { vm.updateHome(vm.homeLayout.copy(items = vm.homeLayout.items.moveTo(i, last))) }, enabled = i < last) { Text("⤓ Fim") }
     }
     Spacer(Modifier.height(18.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -420,32 +444,95 @@ private fun ItemOptions(vm: LumeViewModel, item: HomeItem) {
     }
 }
 
+/** Amostras de cada visual, desenhadas de verdade com o mesmo fundo do widget. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SkinPicker(selected: String, tint: Int, allowDefault: Boolean, onPick: (String) -> Unit) {
+    val opts = (if (allowDefault) listOf("" to "Da tela") else emptyList()) + com.lume.launcher.data.HomeSkins
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        opts.forEach { (id, name) ->
+            val sel = id == selected
+            val s by animateFloatAsState(if (sel) 1f else 0f, spring(dampingRatio = 0.6f), label = "skin")
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onPick(id) }.padding(2.dp)) {
+                Box(
+                    Modifier.size(width = 64.dp, height = 54.dp).graphicsLayer { scaleX = 1f + s * 0.06f; scaleY = 1f + s * 0.06f }
+                        .border((s * 2.5f).dp, C.accentText, RoundedCornerShape(16.dp)).padding(3.dp)
+                        .clip(RoundedCornerShape(13.dp)).background(Color(0xFF3A4660)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalHomeItem provides HomeItem(WidgetType.SPACER, skin = id, tint = tint)
+                    ) {
+                        WidgetFrame(Modifier.size(width = 50.dp, height = 40.dp), padding = 0.dp) {
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Text(if (id.isEmpty()) "Tela" else "Aa", color = LocalWidgetLook.current.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                Text(name, color = if (sel) C.accentText else C.muted, fontSize = 11.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorPicker(selected: Int, allowDefault: Boolean, onPick: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (allowDefault) {
+            val sel = selected < 0
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(C.glass).border(if (sel) 3.dp else 1.dp, if (sel) C.text else C.glassBorder, CircleShape).clickable { onPick(-1) },
+                contentAlignment = Alignment.Center
+            ) { Text("A", color = C.text, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+        }
+        HomeAccents.forEachIndexed { idx, c ->
+            val s by animateFloatAsState(if (selected == idx) 1f else 0f, spring(), label = "acc")
+            Box(
+                Modifier.size(36.dp).graphicsLayer { scaleX = 1f + s * 0.15f; scaleY = 1f + s * 0.15f }
+                    .clip(CircleShape).background(c).border((s * 3).dp, C.text, CircleShape).clickable { onPick(idx) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEachIndexed { i, o ->
+            val sel = i == selected
+            val bg by androidx.compose.animation.animateColorAsState(if (sel) C.accentText else C.glass, label = "chip")
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(bg).clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) { Text(o, color = if (sel) C.card else C.text, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) }
+        }
+    }
+}
+
 @Composable
 private fun Appearance(vm: LumeViewModel) {
     val l = vm.homeLayout
     fun set(f: (HomeLayout) -> HomeLayout) = vm.updateHome(f(vm.homeLayout))
-    SheetTitle("Aparência da tela inicial", "As mudanças aparecem na hora")
-    Label("Fundo dos widgets")
-    val styles = listOf("vidro" to "Vidro", "solido" to "Sólido", "contorno" to "Contorno", "nada" to "Sem fundo")
-    Segmented(styles.map { it.second }, styles.indexOfFirst { it.first == l.style }.coerceAtLeast(0)) { v -> set { it.copy(style = styles[v].first) } }
+    SheetTitle("Aparência da tela inicial", "Vale para todos os widgets · cada um pode ter o seu no ✎")
+    Label("Visual dos widgets")
+    SkinPicker(l.style, -1, allowDefault = false) { s -> set { it.copy(style = s) } }
+    Label("Cor de destaque")
+    ColorPicker(l.accent, allowDefault = false) { c -> set { it.copy(accent = c) } }
     Label("Cantos")
-    Segmented(listOf("Retos", "Arredondados", "Bem redondos"), l.corners) { v -> set { it.copy(corners = v) } }
+    Segmented(listOf("Retos", "Suaves", "Redondos", "Bem redondos"), l.corners) { v -> set { it.copy(corners = v) } }
     Label("Espaço entre widgets")
     Segmented(listOf("Pouco", "Normal", "Muito"), l.gap) { v -> set { it.copy(gap = v) } }
-    Label("Posição dos widgets na tela")
+    Label("Posição na tela")
     val pos = listOf("topo" to "Em cima", "centro" to "No meio", "baixo" to "Embaixo")
     Segmented(pos.map { it.second }, pos.indexOfFirst { it.first == l.position }.coerceAtLeast(1)) { v -> set { it.copy(position = pos[v].first) } }
-    Label("Cor de destaque")
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        HomeAccents.forEachIndexed { idx, c ->
-            val sel by animateFloatAsState(if (l.accent == idx) 1f else 0f, spring(), label = "acc")
-            Box(
-                Modifier.size(36.dp).graphicsLayer { scaleX = 1f + sel * 0.15f; scaleY = 1f + sel * 0.15f }
-                    .clip(CircleShape).background(c).border((sel * 3).dp, C.text, CircleShape).clickable { set { it.copy(accent = idx) } }
-            )
-        }
-    }
+    Label("Linhas que não enchem a largura")
+    val al = listOf("inicio" to "À esquerda", "centro" to "No meio", "fim" to "À direita")
+    Segmented(al.map { it.second }, al.indexOfFirst { it.first == l.align }.coerceAtLeast(0)) { v -> set { it.copy(align = al[v].first) } }
     Spacer(Modifier.height(10.dp))
+    SwitchRow("Encaixar automaticamente", "Widgets pequenos preenchem os buracos das linhas de cima", l.dense) { v -> set { it.copy(dense = v) } }
     SwitchRow("Esconder a barra de cima", "Tira hora, bateria e notificações do topo. Deslize do topo para ver por um instante.", l.hideStatusBar) { v -> set { it.copy(hideStatusBar = v) } }
     SwitchRow("Mostrar dica embaixo", "“deslize para cima: apps”", l.showHint) { v -> set { it.copy(showHint = v) } }
     Spacer(Modifier.height(14.dp))
