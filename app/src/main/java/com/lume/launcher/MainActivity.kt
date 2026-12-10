@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
             "rotina" -> vm.screen = Screen.Routine
             "chat" -> intent.getLongExtra(com.lume.launcher.voice.AssistActivity.EXTRA_CHAT, -1L).takeIf { it > 0 }
                 ?.let(vm::openChatFromOutside) ?: run { vm.screen = Screen.Chat }
-            "limpeza", "backup", "voz", "permissoes" -> { vm.settingsPageRequest = target; vm.screen = Screen.Settings }
+            "limpeza", "backup", "voz", "permissoes", "apps_liberados" -> { vm.settingsPageRequest = target; vm.screen = Screen.Settings }
             else -> return false
         }
         return true

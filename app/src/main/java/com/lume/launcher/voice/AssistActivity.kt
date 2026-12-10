@@ -85,6 +85,9 @@ class AssistActivity : ComponentActivity() {
         vm.refreshApps()
         vm.refreshUsage()
         handsFree = prefs.conversationMode || intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)
+        // Chamada pelo "Lume" com a tela desligada/bloqueada: acende a tela e aparece por cima do bloqueio.
+        if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        vm.unlockGate = { unlock() }
         speaker = Speaker(this, lifecycleScope)
         dictation = Dictation(this).apply {
             bias = { vm.voiceBias() }
@@ -106,8 +109,11 @@ class AssistActivity : ComponentActivity() {
                 if (thinking) return@collect
                 if (finishWhenDone) { finish(); return@collect }
                 val last = vm.messages.lastOrNull()?.takeIf { it.role == "model" } ?: return@collect
-                if (askedByVoice && vm.voiceSpeak) speaker.speak(last.text) { if (handsFree && !isFinishing) listen() }
-                else if (handsFree && askedByVoice) listen()
+                // Só volta a ouvir sozinha no "modo conversa"; chamada pelo nome, ela responde e para.
+                val again = askedByVoice && prefs.conversationMode
+                if (!prefs.conversationMode) handsFree = false
+                if (askedByVoice && vm.voiceSpeak) speaker.speak(last.text) { if (again && !isFinishing) followUp() }
+                else if (again) followUp()
             }
         }
         lifecycleScope.launch {
@@ -121,6 +127,31 @@ class AssistActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_FROM_HOTWORD, false)) handsFree = true
         if (!vm.thinking) listen()
+    }
+
+    /** Modo conversa: escuta a próxima pergunta, mas se ninguém falar em 8 s ela para (não fica ouvindo a TV). */
+    private val giveUp = Runnable {
+        if (dictation.active && draft.isBlank() && dictation.partial.isBlank()) { dictation.stop(); hint = "Parei de ouvir. Toque no microfone ou diga “Lume”." }
+    }
+
+    private fun followUp() {
+        handsFree = true
+        listen()
+        main.removeCallbacks(giveUp); main.postDelayed(giveUp, 8_000)
+    }
+
+    /** Pede para desbloquear (digital, rosto ou senha) antes de mexer em apps com o celular bloqueado. */
+    private suspend fun unlock(): Boolean {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (!km.isKeyguardLocked) return true
+        hint = "Desbloqueie o celular para eu continuar"
+        return kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            km.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() { if (c.isActive) c.resumeWith(Result.success(true)) }
+                override fun onDismissCancelled() { if (c.isActive) c.resumeWith(Result.success(false)) }
+                override fun onDismissError() { if (c.isActive) c.resumeWith(Result.success(false)) }
+            })
+        }
     }
 
     fun listen() {
@@ -205,6 +236,7 @@ class AssistActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (vm.unlockGate != null) vm.unlockGate = null
         main.removeCallbacksAndMessages(null)
         dictation.destroy()
         speaker.shutdown()

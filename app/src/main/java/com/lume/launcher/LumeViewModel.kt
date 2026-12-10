@@ -216,6 +216,14 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     /** Pedido para abrir uma página das configurações (ex.: a IA abriu a Limpeza). */
     var settingsPageRequest by mutableStateOf<String?>(null)
 
+    /** A janela de voz põe aqui o "peça para desbloquear" quando a Lume foi chamada com o celular bloqueado. */
+    fun allowedAppLabels(): String {
+        val allowed = com.lume.launcher.data.Prefs(getApplication()).allowedApps
+        return apps.filter { it.pkg in allowed }.joinToString { it.label }.ifBlank { "(nenhum)" }
+    }
+
+    var unlockGate: (suspend () -> Boolean)? = null
+
     // ---------- Limpeza (apps parados) ----------
     var unusedApps by mutableStateOf<List<com.lume.launcher.data.UnusedApp>?>(null)
         private set
@@ -603,7 +611,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 val forget = FORGET_TAG.findAll(reply).map { it.groupValues[1].trim().lowercase() }.filter { it.length > 2 }.toList()
                 // 2) Ações no celular.
                 val actions = Actions.TAG.findAll(reply).map { it.groupValues[1] }.toList()
-                val results = withContext(Dispatchers.IO) {
+                val gate = unlockGate
+                val unlocked = if (gate != null && actions.any { Actions.needsUnlock(it) }) gate() else true
+                val results = if (!unlocked) actions.map { Result.failure<String>(Exception("Desbloqueie o celular para eu fazer isso.")) }
+                else withContext(Dispatchers.IO) {
                     actions.map { Actions.run(getApplication(), it, apps, library?.items.orEmpty()) }
                 }
                 if (actions.any { it.contains("rotina") }) loadRoutines()
@@ -689,6 +700,11 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Escreva o texto como o usuário falaria, em primeira pessoa, corrigindo erros de ditado, sem inventar nada.
             Isso acontece DEPOIS da sua resposta, então NÃO diga que já escreveu ou enviou: diga "Vou escrever para a Mãe no WhatsApp, acompanhe na tela".
             Se a memória souber o nome da pessoa (ex.: a mãe se chama Ana), passe as formas: "Mãe|Ana".
+            LIGAÇÕES: "liga para a mãe por vídeo no WhatsApp" → ação "chamada" com "video":true (ou false para voz).
+            Sem WhatsApp na frase, é ligação normal ("app":"telefone").
+            OUTROS APPS: a Lume pode MEXER nestes apps liberados pelo usuário: ${allowedAppLabels()}.
+            Para tarefas neles (ex.: "toca a playlist X no Spotify", "pesquisa Y no YouTube") use a ação "fazer_no_app"
+            com a tarefa bem explicada. Se o app não estiver liberado, diga para liberar em Configurações › Apps liberados.
 
             Papéis de parede da biblioteca (use o id no campo "tema"): ${library?.items?.joinToString { "${it.id} (${it.title}${if (it.subtitle.isNotBlank()) " – " + it.subtitle else ""})" } ?: "(carregando)"}
 

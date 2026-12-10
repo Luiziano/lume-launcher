@@ -45,6 +45,155 @@ class LumeControlService : AccessibilityService() {
 
     // ---------------- WhatsApp ----------------
 
+    fun whatsappCall(pkg: String, names: List<String>, video: Boolean, autoCall: Boolean) {
+        job?.cancel()
+        job = scope.launch {
+            try {
+                val chat = openChat(pkg, names)
+                val kind = if (video) "de vídeo" else "de voz"
+                suspend fun dial() {
+                    val r = root(pkg) ?: error("O WhatsApp fechou")
+                    val btn = (if (video) byId(r, pkg, "video_call_btn") ?: byDesc(r, listOf("chamada de video", "videochamada", "video call", "video"))
+                        else byId(r, pkg, "voice_call_btn") ?: byDesc(r, listOf("chamada de voz", "ligar", "voice call", "call", "audio call")))
+                        ?: error("Não achei o botão de chamada $kind na conversa")
+                    click(btn)
+                    // Às vezes o WhatsApp pergunta "Iniciar chamada?": confirma.
+                    waitFor(2_500) { root(pkg)?.let { rr -> byId(rr, "android", "button1") ?: textButton(rr, listOf("ligar", "call", "iniciar", "start")) } }?.let { click(it) }
+                    showCard("📞 Ligando $kind para ${chat}", done = true)
+                }
+                if (autoCall) dial()
+                else {
+                    val ok = ask("Ligar $kind para $chat?", "Ligar")
+                    if (ok) dial() else hideCard()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no WhatsApp"}", done = true) }
+        }
+    }
+
+    /** Abre o WhatsApp, acha a pessoa na lista dele e entra na conversa. Devolve o nome achado. */
+    private suspend fun openChat(pkg: String, names: List<String>): String {
+        val who = names.first()
+        showCard("Abrindo o WhatsApp…")
+        val launch = packageManager.getLaunchIntentForPackage(pkg) ?: error("O WhatsApp não está instalado")
+        startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        waitFor(10_000) { root(pkg) } ?: error("O WhatsApp não abriu")
+        delay(900)
+        showCard("Procurando “$who” no WhatsApp…")
+        val chosen = findChat(pkg, names) ?: error("Não achei “$who” no WhatsApp. Como a pessoa está salva lá?")
+        click(chosen.second)
+        waitFor(7_000) { root(pkg)?.let { r -> chatEntry(r, pkg) } } ?: error("Toquei em ${chosen.first}, mas a conversa não abriu")
+        return chosen.first
+    }
+
+    /** Mostra uma pergunta no cartão e espera a resposta. */
+    private suspend fun ask(question: String, yes: String): Boolean {
+        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        showCard(question, actionLabel = yes, onAction = { answer.complete(true) }, onDecline = { answer.complete(false) })
+        return answer.await()
+    }
+
+    private fun textButton(r: AccessibilityNodeInfo, words: List<String>) =
+        all(r).firstOrNull { n -> n.isVisibleToUser && n.isClickable && n.text?.let { t -> norm(t.toString()) in words } == true }
+
+    // ---------------- Fazer qualquer coisa num app liberado (a IA olha a tela e decide o próximo toque) ----------------
+
+    fun agent(pkg: String, label: String, task: String) {
+        job?.cancel()
+        job = scope.launch {
+            try { runAgent(pkg, label, task) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no $label"}", done = true) }
+        }
+    }
+
+    private suspend fun runAgent(pkg: String, label: String, task: String) {
+        val prefs = com.lume.launcher.data.Prefs(this)
+        val key = com.lume.launcher.BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }.ifBlank { error("A IA não está ativada") }
+        showCard("Abrindo o $label…")
+        val launch = packageManager.getLaunchIntentForPackage(pkg) ?: error("O $label não abre")
+        startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitFor(10_000) { root(pkg) } ?: error("O $label não abriu")
+        val history = mutableListOf<String>()
+        repeat(20) { step ->
+            delay(1_300)
+            val r = root(pkg) ?: rootInActiveWindow ?: error("Perdi a tela do $label")
+            if (r.packageName != pkg && r.packageName != packageName) error("Saí do $label (${r.packageName}); parei por segurança")
+            val (screen, nodes) = describe(r)
+            val prompt = """
+                Você controla o app "$label" no celular do usuário, tocando na tela por ele.
+                TAREFA: $task
+                Já feito: ${if (history.isEmpty()) "nada ainda" else history.joinToString(" → ")}
+                TELA ATUAL (elementos numerados):
+                $screen
+
+                Responda SÓ um JSON, uma ação por vez:
+                {"acao":"tocar","i":3,"diz":"Abrindo a busca"}
+                {"acao":"digitar","i":5,"texto":"...","diz":"Digitando a música"}
+                {"acao":"enter","diz":"Pesquisando"}
+                {"acao":"rolar","direcao":"baixo","diz":"Procurando mais"}   (ou "cima")
+                {"acao":"voltar","diz":"Voltando"}
+                {"acao":"confirmar","i":7,"pergunta":"Enviar a mensagem para Ana?"}   (OBRIGATÓRIO antes de enviar, ligar, publicar, apagar, aceitar ou seguir alguém)
+                {"acao":"pronto","resumo":"Tocando Louvor da manhã"}
+                {"acao":"falhar","motivo":"..."}
+                Regras: nunca digite senhas, códigos, dados de cartão ou banco; nunca compre nem pague nada (use "falhar").
+                Não invente elementos: use só os números da lista. Se já cumpriu a tarefa, responda "pronto".
+            """.trimIndent()
+            val raw = com.lume.launcher.ai.Gemini.chat(key, com.lume.launcher.ai.Gemini.MODEL, "Você é o agente de toque da Lume. Responda apenas JSON.",
+                listOf(com.lume.launcher.data.ChatMessage(-1, "user", prompt, System.currentTimeMillis())))
+            val j = org.json.JSONObject(Regex("""\{.*\}""", RegexOption.DOT_MATCHES_ALL).find(raw)?.value ?: error("A IA não entendeu a tela"))
+            val node = j.optInt("i", -1).let { nodes.getOrNull(it) }
+            val say = j.optString("diz")
+            when (j.optString("acao")) {
+                "tocar" -> { showCard("${step + 1}. ${say.ifBlank { "Tocando" }}…"); click(node ?: error("A IA escolheu algo que não está na tela")) }
+                "digitar" -> {
+                    val n = node ?: editables(r).firstOrNull() ?: error("Não achei onde digitar")
+                    showCard("${step + 1}. ${say.ifBlank { "Digitando" }}…")
+                    n.performAction(AccessibilityNodeInfo.ACTION_CLICK); n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    setText(n, j.optString("texto"))
+                }
+                "enter" -> {
+                    showCard("${step + 1}. ${say.ifBlank { "Confirmando" }}…")
+                    val n = editables(r).firstOrNull { it.isFocused } ?: editables(r).firstOrNull()
+                    if (n == null || android.os.Build.VERSION.SDK_INT < 30 ||
+                        !n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) error("Não consegui confirmar a busca")
+                }
+                "rolar" -> {
+                    showCard("${step + 1}. ${say.ifBlank { "Rolando" }}…")
+                    val sc = all(r).firstOrNull { it.isScrollable && it.isVisibleToUser }
+                    sc?.performAction(if (j.optString("direcao") == "cima") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                }
+                "voltar" -> { showCard("${step + 1}. Voltando…"); performGlobalAction(GLOBAL_ACTION_BACK) }
+                "confirmar" -> {
+                    val target = node ?: error("A IA escolheu algo que não está na tela")
+                    if (prefs.autoSend || ask(j.optString("pergunta").ifBlank { "Posso continuar?" }, "Sim")) click(target)
+                    else { hideCard(); return }
+                }
+                "pronto" -> { showCard("✓ ${j.optString("resumo").ifBlank { "Pronto" }}", done = true); return }
+                "falhar" -> error(j.optString("motivo").ifBlank { "Não consegui fazer isso no $label" })
+                else -> error("A IA respondeu algo que não entendi")
+            }
+            history += "${j.optString("acao")} ${node?.let { "“" + nodeLabel(it) + "”" } ?: ""} ${j.optString("texto")}".trim()
+        }
+        showCard("⚠️ Fiz 20 passos e não terminei. Parei por segurança.", done = true)
+    }
+
+    private fun nodeLabel(n: AccessibilityNodeInfo): String =
+        (n.text ?: n.contentDescription ?: n.hintText ?: n.viewIdResourceName?.substringAfter("/") ?: "").toString().replace("\n", " ").take(50)
+
+    /** A tela em texto para a IA: só o que dá para tocar, digitar ou ler. */
+    private fun describe(r: AccessibilityNodeInfo): Pair<String, List<AccessibilityNodeInfo>> {
+        val list = all(r).filter { n ->
+            n.isVisibleToUser && (n.isClickable || n.isEditable || n.isScrollable || !n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank())
+        }.filter { !it.isPassword }.take(150)
+        val text = list.mapIndexed { i, n ->
+            val kind = when { n.isEditable -> "campo"; n.isClickable -> "botão"; n.isScrollable -> "lista"; else -> "texto" }
+            val b = Rect().also { n.getBoundsInScreen(it) }
+            "[$i] $kind “${nodeLabel(n)}” (${b.centerX()},${b.centerY()})"
+        }.joinToString("\n")
+        return text to list
+    }
+
     fun whatsapp(pkg: String, names: List<String>, text: String, autoSend: Boolean) {
         job?.cancel()
         job = scope.launch {
@@ -190,7 +339,7 @@ class LumeControlService : AccessibilityService() {
 
     // ---------------- Cartão flutuante ----------------
 
-    private fun showCard(msg: String, done: Boolean = false, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    private fun showCard(msg: String, done: Boolean = false, actionLabel: String? = null, onAction: (() -> Unit)? = null, onDecline: (() -> Unit)? = null) {
         hideCard()
         val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
         val box = LinearLayout(this).apply {
@@ -209,7 +358,7 @@ class LumeControlService : AccessibilityService() {
             setOnClickListener { click() }
         }.also { box.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }) }
         if (actionLabel != null && onAction != null) {
-            button("Agora não", false) { hideCard() }
+            button("Agora não", false) { hideCard(); onDecline?.invoke() }
             button(actionLabel, true) { onAction() }
         } else if (!done) button("Parar", false) { job?.cancel(); hideCard() }
 
@@ -230,7 +379,12 @@ class LumeControlService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: LumeControlService? = null
-        val ALLOWED = listOf("com.whatsapp", "com.whatsapp.w4b")
+        val WHATSAPP = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+        fun openPermissions(ctx: Context) {
+            runCatching { ctx.startActivity(Intent(ctx, com.lume.launcher.MainActivity::class.java)
+                .putExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN, "permissoes").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
         private val HEADERS = setOf("conversas", "chats", "contatos", "contacts", "mensagens", "messages", "outros contatos",
             "other contacts", "fotos", "photos", "links", "videos", "documentos", "gifs", "audio", "nao lidas", "unread",
             "grupos", "groups", "comunidades", "canais", "channels", "pesquisar", "search")

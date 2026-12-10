@@ -85,4 +85,19 @@ class Prefs(context: Context) {
     var autoSend: Boolean
         get() = sp.getBoolean("auto_send", false)
         set(v) = sp.edit().putBoolean("auto_send", v).apply()
+
+    /** Continua ouvindo o "Lume" com a tela desligada (gasta mais bateria). */
+    var hotwordScreenOff: Boolean
+        get() = sp.getBoolean("hotword_screen_off", false)
+        set(v) = sp.edit().putBoolean("hotword_screen_off", v).apply()
+
+    /** Só acorda com "Lume, Lume" (duas vezes), para quase nunca ativar sozinha. */
+    var hotwordDouble: Boolean
+        get() = sp.getBoolean("hotword_double", false)
+        set(v) = sp.edit().putBoolean("hotword_double", v).apply()
+
+    /** Apps que a Lume pode controlar pela Acessibilidade (pacotes). */
+    var allowedApps: Set<String>
+        get() = sp.getStringSet("allowed_apps", null) ?: setOf("com.whatsapp", "com.whatsapp.w4b")
+        set(v) = sp.edit().putStringSet("allowed_apps", v).apply()
 }

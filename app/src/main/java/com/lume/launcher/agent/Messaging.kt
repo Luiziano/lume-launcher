@@ -29,13 +29,7 @@ object Messaging {
         // WhatsApp: entra no próprio app, procura na lista dele, abre a conversa e escreve.
         if ((app.startsWith("whats") || app.startsWith("zap")) && who.isNotBlank() && rawNumber.isBlank()) {
             if (text.isBlank()) error("Qual é a mensagem?")
-            val pkg = LumeControlService.ALLOWED.firstOrNull { installed(ctx, it) } ?: error("O WhatsApp não está instalado")
-            val service = LumeControlService.instance
-            if (service == null) {
-                ctx.startActivity(Intent(ctx, com.lume.launcher.MainActivity::class.java)
-                    .putExtra(com.lume.launcher.routine.Reminders.EXTRA_OPEN, "permissoes").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                error("Para eu entrar no WhatsApp e escrever, ative “Controlar apps” em Configurações › Permissões (abri a tela para você). Não escrevi nada ainda.")
-            }
+            val (pkg, service) = whatsappControl(ctx)
             val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
             val auto = com.lume.launcher.data.Prefs(ctx).autoSend
             android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsapp(pkg, names, text, auto) }
@@ -63,6 +57,41 @@ object Messaging {
             app == "sms" || app.startsWith("mensage") || app.startsWith("torpedo") -> sms(ctx, contact, text)
             else -> share(ctx, app, text)
         }
+    }
+
+    /** WhatsApp instalado, liberado e com "Controlar apps" ligado. */
+    private fun whatsappControl(ctx: Context): Pair<String, LumeControlService> {
+        val pkg = LumeControlService.WHATSAPP.firstOrNull { installed(ctx, it) } ?: error("O WhatsApp não está instalado")
+        if (pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps) error("O WhatsApp não está liberado. Libere em Configurações › Apps liberados.")
+        val service = LumeControlService.instance ?: run {
+            LumeControlService.openPermissions(ctx)
+            error("Para eu mexer no WhatsApp, ative “Controlar apps” em Configurações › Permissões (abri a tela para você). Não fiz nada ainda.")
+        }
+        return pkg to service
+    }
+
+    /** Ligação: pelo WhatsApp (vídeo ou voz), entrando no app; ou ligação normal pela agenda. */
+    fun call(ctx: Context, a: JSONObject): String {
+        val app = norm(a.optString("app", "whatsapp")).ifBlank { "whatsapp" }
+        val who = a.optString("contato").trim().ifBlank { error("Para quem é a ligação?") }
+        val video = a.optBoolean("video", false)
+        if (app.startsWith("whats") || app.startsWith("zap")) {
+            val (pkg, service) = whatsappControl(ctx)
+            val names = who.split("|").map { it.trim() }.filter { it.isNotBlank() }
+            val auto = com.lume.launcher.data.Prefs(ctx).autoSend
+            android.os.Handler(android.os.Looper.getMainLooper()).post { service.whatsappCall(pkg, names, video, auto) }
+            return "Entrando no WhatsApp para ligar ${if (video) "por vídeo" else "por voz"} para ${names.first()} — acompanhe na tela"
+        }
+        val number = a.optString("numero").ifBlank {
+            if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                LumeControlService.openPermissions(ctx); error("Libere “Contatos” em Configurações › Permissões para eu achar a pessoa.")
+            }
+            find(ctx, who).number
+        }
+        val direct = ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        ctx.startActivity(Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + number.filter { it.isDigit() || it == '+' }))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return if (direct) "Ligando para $who" else "Número de $who no discador — toque em ligar"
     }
 
     private fun whatsapp(ctx: Context, c: Contact?, text: String): String {

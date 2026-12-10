@@ -33,6 +33,8 @@ object Actions {
         {"tipo":"papel_de_parede","tema":"aurora","onde":"ambos"}   (onde: inicio, bloqueio ou ambos; temas simples: ${Wallpapers.names()}; ou um id da biblioteca)
         {"tipo":"evento","titulo":"Dentista","inicio":"2026-12-10T14:00","fim":"2026-12-10T15:00","local":""}
         {"tipo":"mensagem","app":"whatsapp","contato":"Mãe","texto":"Vou chegar às 20h"}   (no WhatsApp: entra no app, procura o contato na lista do WhatsApp, abre a conversa e escreve; envia com a confirmação do usuário. app: whatsapp, sms, telegram ou outro app de mensagem. contato = nome da pessoa como está no WhatsApp; pode passar alternativas com "|" usando a memória, ex.: "Mãe|Ana Souza"; ou use "numero" no lugar)
+        {"tipo":"chamada","app":"whatsapp","contato":"Mãe","video":true}   (liga pelo WhatsApp, de vídeo ou voz; "app":"telefone" faz ligação normal pela agenda)
+        {"tipo":"fazer_no_app","app":"Spotify","tarefa":"tocar a playlist Louvor da manhã"}   (a Lume abre um app LIBERADO e faz a tarefa tocando na tela; pede confirmação antes de enviar, ligar ou publicar)
         {"tipo":"ligar","numero":"11999999999"}
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
         {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}
@@ -108,6 +110,16 @@ object Actions {
                 start(ctx, i); "Abrindo a agenda para salvar o evento"
             }
             "mensagem", "enviar_mensagem", "whatsapp" -> Messaging.send(ctx, a)
+            "chamada", "videochamada" -> Messaging.call(ctx, a)
+            "fazer_no_app" -> {
+                val app = findApp(apps.ifEmpty { com.lume.launcher.data.Apps.load(ctx) }, a.optString("app")) ?: error("Não achei o app “${a.optString("app")}”")
+                if (app.pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps)
+                    error("O ${app.label} não está liberado. Libere em Configurações › Apps liberados.")
+                val s = LumeControlService.instance ?: run { LumeControlService.openPermissions(ctx); error("Ative “Controlar apps” em Configurações › Permissões (abri a tela para você).") }
+                val task = a.optString("tarefa").ifBlank { error("Qual é a tarefa?") }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { s.agent(app.pkg, app.label, task) }
+                "Abrindo o ${app.label} para: $task — acompanhe na tela"
+            }
             "ligar" -> { start(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + a.optString("numero")))); "Abrindo o discador" }
             "rota" -> { start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.optString("destino"))))); "Abrindo o mapa" }
             "pesquisar" -> { start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(a.optString("texto"))))); "Pesquisando" }
@@ -136,6 +148,12 @@ object Actions {
             }
             else -> error("Ação desconhecida: $tipo")
         }
+    }
+
+    /** Ações que mexem em apps precisam do celular desbloqueado. */
+    fun needsUnlock(json: String): Boolean {
+        val t = runCatching { JSONObject(json.trim()).optString("tipo").lowercase() }.getOrDefault("")
+        return t !in setOf("alarme", "timer", "lanterna", "volume", "rotina", "apagar_rotina", "ver_alarmes")
     }
 
     private fun alarm(ctx: Context, a: JSONObject): String {

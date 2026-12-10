@@ -43,7 +43,26 @@ object Hotword {
     private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip"
     private const val MODEL_DIR = "vosk-pt"
     /** "lume" + palavras parecidas, para "volume", "costume"… não acordarem a Lume. */
-    const val GRAMMAR = """["lume", "volume", "costume", "perfume", "legume", "lúmen", "fome", "nome", "uma", "[unk]"]"""
+    // Palavras parecidas competem com "lume" para ela não acordar com "ciúme", "volume", "lumeira"…
+    /**
+     * Decide se a frase foi mesmo "Lume": a palavra com confiança alta, sozinha
+     * (ou ao lado de ruído / outro "Lume"), nunca grudada em outra palavra da lista.
+     */
+    fun isWake(words: List<Pair<String, Double>>, double: Boolean): Boolean {
+        val ok = setOf("[unk]", "lume")
+        for (i in words.indices) {
+            val (w, conf) = words[i]
+            if (w != "lume" || conf < 0.78) continue
+            val prev = words.getOrNull(i - 1)?.first; val next = words.getOrNull(i + 1)?.first
+            if ((prev != null && prev !in ok) || (next != null && next !in ok)) continue
+            if (!double) return true
+            val other = words.getOrNull(i + 1)
+            if (other != null && other.first == "lume" && other.second >= 0.6) return true
+        }
+        return false
+    }
+
+    const val GRAMMAR = """["lume", "volume", "costume", "perfume", "legume", "lúmen", "fome", "nome", "uma", "ciúme", "lumeira", "cardume", "queixume", "leme", "[unk]"]"""
 
     @Volatile internal var pausedBy = 0
 
@@ -194,7 +213,7 @@ class HotwordService : Service() {
     /** Liga ou solta o microfone conforme a tela, o ditado da Lume e outros apps. */
     fun refresh() {
         main.post {
-            val want = model != null && screenOn && Hotword.pausedBy == 0 && !otherRecording && Hotword.hasMic(this)
+            val want = model != null && (screenOn || Prefs(this).hotwordScreenOff) && Hotword.pausedBy == 0 && !otherRecording && Hotword.hasMic(this)
             if (want && speech == null) startListening() else if (!want && speech != null) stopListening()
         }
     }
@@ -202,7 +221,7 @@ class HotwordService : Service() {
     private fun startListening() {
         val m = model ?: return
         runCatching {
-            val rec = Recognizer(m, 16000f, Hotword.GRAMMAR)
+            val rec = Recognizer(m, 16000f, Hotword.GRAMMAR).apply { setWords(true) }
             speech = SpeechService(rec, 16000f).also { it.startListening(listener) }
         }.onFailure { speech = null }
     }
@@ -213,16 +232,20 @@ class HotwordService : Service() {
     }
 
     private val listener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
-        override fun onResult(hypothesis: String?) = check(hypothesis, "text")
-        override fun onFinalResult(hypothesis: String?) {}
+        // Só frases completas (com a confiança de cada palavra); os palpites parciais acordavam à toa.
+        override fun onPartialResult(hypothesis: String?) {}
+        override fun onResult(hypothesis: String?) = check(hypothesis)
+        override fun onFinalResult(hypothesis: String?) = check(hypothesis)
         override fun onError(exception: Exception?) { stopListening(); main.postDelayed({ refresh() }, 2000) }
         override fun onTimeout() { stopListening(); refresh() }
     }
 
-    private fun check(json: String?, field: String) {
-        val text = runCatching { JSONObject(json ?: return).optString(field) }.getOrNull() ?: return
-        if (text.split(' ').none { it == "lume" }) return
+    private fun check(json: String?) {
+        val words = runCatching {
+            val arr = JSONObject(json ?: return).optJSONArray("result") ?: return
+            (0 until arr.length()).map { arr.getJSONObject(it).let { w -> w.optString("word") to w.optDouble("conf") } }
+        }.getOrNull() ?: return
+        if (!Hotword.isWake(words, Prefs(this).hotwordDouble)) return
         val now = System.currentTimeMillis()
         if (now - lastTrigger < 3000) return
         lastTrigger = now

@@ -77,7 +77,7 @@ import com.lume.launcher.data.Usage
 private enum class Page(val title: String) {
     Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
     Ai("Inteligência artificial"), Memory("Memória da Lume"), Voice("Lume por voz"), ScreenTime("Tempo de tela"),
-    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"),
+    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"), AllowedApps("Apps liberados"),
 }
 
 @Composable
@@ -85,7 +85,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
     LaunchedEffect(Unit) { if (vm.showSettingsHint) vm.dismissSettingsHint() }
     var page by rememberSaveable { mutableStateOf(Page.Main) }
     LaunchedEffect(vm.settingsPageRequest) {
-        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions }
+        when (vm.settingsPageRequest) { "limpeza" -> page = Page.Cleanup; "backup" -> page = Page.Backup; "voz" -> page = Page.Voice; "permissoes" -> page = Page.Permissions; "apps_liberados" -> page = Page.AllowedApps }
         vm.settingsPageRequest = null
     }
     BackHandler(enabled = page != Page.Main) { page = Page.Main }
@@ -122,6 +122,7 @@ fun SettingsScreen(vm: LumeViewModel, onPickAccount: () -> Unit) {
                 Page.Updates -> Scroll { UpdatesPage(vm) }
                 Page.About -> Scroll { AboutPage() }
                 Page.Permissions -> Scroll { PermissionsPage() }
+                Page.AllowedApps -> Scroll { AllowedAppsPage(vm) }
             }
         }
     }
@@ -182,6 +183,8 @@ private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
             Item(IconBulb, Color(0xFFFF4F8B), "Memória da Lume", "${vm.memories.size} coisas sobre você") { go(Page.Memory) }
             Item(MicIcon, Color(0xFFEF6C2F), "Lume por voz", "Chamar a Lume em qualquer tela") { go(Page.Voice) }
             val missing = remember { permissionList(ctx).count { !it.ok() } }
+            val allowedCount = remember { com.lume.launcher.data.Prefs(ctx).allowedApps.count { p -> vm.apps.any { it.pkg == p } } }
+            Item(IconSparkles, Color(0xFF6366F1), "Apps liberados", "A Lume pode mexer em $allowedCount app${if (allowedCount == 1) "" else "s"}") { go(Page.AllowedApps) }
             Item(Icons.Default.Lock, Color(0xFF22A06B), "Permissões", if (missing == 0) "Tudo liberado" else "$missing para liberar", badge = missing > 0) { go(Page.Permissions) }
         }
         Group("Sistema") {
@@ -492,6 +495,24 @@ private fun HotwordCard(vm: LumeViewModel) {
             Spacer(Modifier.height(10.dp))
             Step("Microfone", mic, "Permitir") { micAsk.launch(android.Manifest.permission.RECORD_AUDIO) }
             Step("Aparecer sobre outros apps", overlay, "Permitir") { com.lume.launcher.voice.Hotword.openOverlaySettings(ctx) }
+            var screenOff by remember { mutableStateOf(prefs.hotwordScreenOff) }
+            var double by remember { mutableStateOf(prefs.hotwordDouble) }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ouvir com a tela desligada", color = C.text, fontSize = 15.sp)
+                    Note("Diga “Lume” com o celular parado: a tela acende e ela aparece. Para mexer em apps, ela pede a digital ou o rosto. Gasta mais bateria.")
+                }
+                androidx.compose.material3.Switch(checked = screenOff, onCheckedChange = { screenOff = it; prefs.hotwordScreenOff = it; com.lume.launcher.voice.HotwordService.instance?.refresh() })
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Só com “Lume, Lume”", color = C.text, fontSize = 15.sp)
+                    Note("Precisa dizer o nome duas vezes seguidas. Quase nunca ativa sozinha.")
+                }
+                androidx.compose.material3.Switch(checked = double, onCheckedChange = { double = it; prefs.hotwordDouble = it })
+            }
             val p = progress
             if (p != null) {
                 Text("Baixando o ouvido da Lume… ${(p * 100).toInt()}%", color = C.text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
@@ -499,7 +520,7 @@ private fun HotwordCard(vm: LumeViewModel) {
             } else Step("Ouvido offline (32 MB, uma vez)", model, "Baixar") { download() }
             Spacer(Modifier.height(6.dp))
             Note(
-                if (mic && overlay && model) "✓ Pronto! Diga “Lume” e espere o bip para falar. Gasta um pouco de bateria; para só com a tela desligada ou quando outro app usa o microfone."
+                if (mic && overlay && model) "✓ Pronto! Diga “Lume”, faça uma pausa curta e espere o bip para falar o pedido. Ela solta o microfone quando outro app usa."
                 else "Sem “Aparecer sobre outros apps” ela só abre quando você está na tela inicial."
             )
         }
@@ -602,6 +623,8 @@ private fun permissionList(ctx: android.content.Context): List<Perm> {
             ok = { isDefaultLauncher(ctx) }, open = { open(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }),
         Perm("Contatos", "Achar pessoas da agenda para SMS e ligações.", android.Manifest.permission.READ_CONTACTS,
             ok = { granted(android.Manifest.permission.READ_CONTACTS) }, open = {}),
+        Perm("Fazer ligações", "Ligar direto quando você pede “Lume, liga para…”.", android.Manifest.permission.CALL_PHONE,
+            ok = { granted(android.Manifest.permission.CALL_PHONE) }, open = {}),
         Perm("Acesso ao uso", "Tempo de tela e apps parados na Limpeza.",
             ok = { Usage.hasAccess(ctx) }, open = { Usage.openSettings(ctx) }),
         Perm("Instalar atualizações", "Atualizar a Lume sozinha quando sair versão nova.",
@@ -664,22 +687,59 @@ private fun PermissionsPage() {
 
     val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
     var auto by remember { mutableStateOf(prefs.autoSend) }
-    Card("Mensagens no WhatsApp") {
+    Card("Quando a Lume mexe nos apps") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Enviar sem perguntar", color = C.text)
-                Note(if (auto) "A Lume escreve e já envia." else "A Lume escreve e mostra um botão “Enviar” para você confirmar.")
+                Text("Fazer sem perguntar", color = C.text)
+                Note(if (auto) "Ela já envia mensagens e faz as ligações sozinha." else "Antes de enviar, ligar ou publicar, ela mostra um botão para você confirmar.")
             }
             androidx.compose.material3.Switch(checked = auto, onCheckedChange = { auto = it; prefs.autoSend = it })
         }
         Spacer(Modifier.height(8.dp))
-        Note("Apps que a Lume pode controlar: WhatsApp e WhatsApp Business. Ela só age quando você pede, e nunca digita senhas nem mexe em pagamentos.")
+        Note("Escolha os apps em Configurações › Apps liberados. Ela só age quando você pede, e nunca digita senhas nem mexe em pagamentos.")
     }
     Card("Não consegue ativar “Controlar apps”?") {
         Note("No Android 13 ou mais novo, apps instalados fora da Play Store vêm com essa opção bloqueada. Para liberar:\n1. Toque no botão abaixo (abre as informações da Lume).\n2. Toque nos três pontinhos ⋮ no canto de cima.\n3. Toque em “Permitir configurações restritas” e confirme.\n4. Volte aqui e ative “Controlar apps”.")
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }) {
             Text("Abrir informações da Lume")
+        }
+    }
+}
+
+// ---------------- Apps liberados ----------------
+
+@Composable
+private fun AllowedAppsPage(vm: LumeViewModel) {
+    val ctx = LocalContext.current
+    val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
+    var allowed by remember { mutableStateOf(prefs.allowedApps) }
+    val control = remember { com.lume.launcher.agent.LumeControlService.isEnabled(ctx) }
+    Card {
+        Text("Em quais apps a Lume pode mexer?", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Note("Nos apps marcados, quando você pede, a Lume abre o app, olha a tela e toca, digita e rola por você (ex.: “Lume, toca louvor no Spotify”, “Lume, liga por vídeo para a mãe”). Nos outros ela só pode abrir. Apps de banco e senhas ficam sempre de fora.")
+        if (!control) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { com.lume.launcher.agent.LumeControlService.openSettings(ctx) }) { Text("Ativar “Controlar apps” primeiro") }
+        }
+    }
+    val sorted = remember(vm.apps, allowed) { vm.apps.distinctBy { it.pkg }.sortedWith(compareBy({ it.pkg !in allowed }, { it.label.lowercase() })) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(20.dp)).background(C.card)) {
+        sorted.forEach { app ->
+            val on = app.pkg in allowed
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    allowed = if (on) allowed - app.pkg else allowed + app.pkg; prefs.allowedApps = allowed
+                }.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.foundation.Image(app.icon, null, Modifier.size(36.dp))
+                Text(app.label, color = C.text, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                androidx.compose.material3.Switch(checked = on, onCheckedChange = {
+                    allowed = if (it) allowed + app.pkg else allowed - app.pkg; prefs.allowedApps = allowed
+                })
+            }
         }
     }
 }
