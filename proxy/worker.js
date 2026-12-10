@@ -9,7 +9,7 @@ const ROUTES = {
   nvidia: { base: () => "https://integrate.api.nvidia.com/v1", key: "NVIDIA_API_KEY" },
   mistral: { base: () => "https://api.mistral.ai/v1", key: "MISTRAL_API_KEY" },
   cohere: { base: () => "https://api.cohere.ai/compatibility/v1", key: "COHERE_API_KEY" },
-  cloudflare: { base: (env) => `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/ai/v1`, key: "CLOUDFLARE_API_TOKEN" },
+  cloudflare: { base: (env) => `https://api.cloudflare.com/client/v4/accounts/${env.CF_AI_ACCOUNT}/ai/v1`, key: "CF_AI_TOKEN" },
 };
 
 // Só o que a Lume usa: conversar com a IA. Nada de listar, apagar ou gerenciar contas.
