@@ -27,22 +27,41 @@ object Brain {
         val signup: String,
         val note: String,
         val extra: JSONObject? = null,
+        val inlineSystem: Boolean = false,
     )
 
-    /** Ranking padrão (melhor primeiro). Pesquisado em dez/2026: só IAs com uso grátis que se renova. */
+    /**
+     * Ranking padrão (melhor primeiro). Pesquisado em dez/2026 em sites oficiais e listas do GitHub:
+     * só empresas grandes com uso grátis que SE RENOVA (por minuto, dia ou mês), sem crédito que acaba.
+     */
     val ALL = listOf(
         Provider("gemini_flash", "Gemini Flash", "Google", "gemini", "", listOf("gemini-flash-latest", "gemini-2.5-flash"),
-            "gemini", "https://aistudio.google.com/apikey", "A mais inteligente; cota grátis diária menor."),
+            "gemini", "https://aistudio.google.com/apikey", "A mais inteligente. Cota grátis renova todo dia (meia-noite do Pacífico)."),
         Provider("groq_big", "GPT-OSS 120B", "Groq", "openai", "https://api.groq.com/openai/v1", listOf("openai/gpt-oss-120b"),
-            "groq", "https://console.groq.com/keys", "Muito rápida e boa; ~1.000 pedidos/dia grátis.",
+            "groq", "https://console.groq.com/keys", "Muito rápida. Grátis: ~30 pedidos/min e ~1.000/dia, renova todo dia.",
             JSONObject().put("reasoning_effort", "low")),
+        Provider("nvidia", "Kimi / Mistral Large / Nemotron", "NVIDIA", "openai", "https://integrate.api.nvidia.com/v1",
+            listOf("moonshotai/kimi-k3.1-pro", "mistralai/mistral-large-4-1t-a52b", "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash"),
+            "nvidia", "https://build.nvidia.com/settings/api-keys", "Modelos grandes. Grátis: 40 pedidos por minuto, sem limite diário fixo."),
+        Provider("mistral", "Mistral Medium / Small", "Mistral", "openai", "https://api.mistral.ai/v1",
+            listOf("mistral-medium-latest", "mistral-small-latest"),
+            "mistral", "https://console.mistral.ai/api-keys", "Plano grátis “Experiment” (renova todo mês). Em algumas contas a Mistral passou a pedir cobrança: use “Testar”."),
         Provider("gemini_lite", "Gemini Flash-Lite", "Google", "gemini", "", listOf("gemini-flash-lite-latest", "gemini-2.5-flash-lite"),
-            "gemini", "https://aistudio.google.com/apikey", "A que a Lume já usava; cota grátis maior."),
+            "gemini", "https://aistudio.google.com/apikey", "A que a Lume já usava; cota grátis maior, renova todo dia."),
+        Provider("cloudflare", "GPT-OSS / Llama", "Cloudflare", "openai", "",
+            listOf("@cf/openai/gpt-oss-120b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+            "cloudflare", "https://dash.cloudflare.com/profile/api-tokens", "10.000 “neurons” grátis por dia (renova à meia-noite UTC). Precisa do ID da conta e de um token com permissão Workers AI."),
+        Provider("cohere", "Command A", "Cohere", "openai", "https://api.cohere.ai/compatibility/v1", listOf("command-a-03-2025", "command-r-plus"),
+            "cohere", "https://dashboard.cohere.com/api-keys", "Chave de teste grátis: 1.000 pedidos por mês (renova todo mês), uso pessoal."),
+        Provider("gemma", "Gemma", "Google", "openai", "https://generativelanguage.googleapis.com/v1beta/openai",
+            listOf("gemma-4-31b-it", "gemma-3-27b-it"),
+            "gemini", "https://aistudio.google.com/apikey", "Mesma chave do Gemini, cota separada e grande. Mais simples, ótima reserva.",
+            inlineSystem = true),
         Provider("groq_small", "Qwen / GPT-OSS 20B", "Groq", "openai", "https://api.groq.com/openai/v1",
             listOf("qwen/qwen3-32b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"),
             "groq", "https://console.groq.com/keys", "Mesma chave da Groq; cota separada por modelo."),
         Provider("openrouter", "Modelos grátis", "OpenRouter", "openai", "https://openrouter.ai/api/v1",
-            listOf("openrouter/free", "deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"),
+            listOf("openrouter/free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free"),
             "openrouter", "https://openrouter.ai/settings/keys", "Reserva: ~50 pedidos/dia grátis (1.000 se tiver US$10 de crédito)."),
         Provider("custom", "Outra IA (sua)", "Personalizada", "openai", "", emptyList(),
             "custom", "", "Qualquer IA no formato da OpenAI: endereço, chave e modelo."),
@@ -55,7 +74,10 @@ object Brain {
 
     fun order(ctx: Context): List<Provider> {
         val saved = sp(ctx).getString("order", null)?.split(",")?.mapNotNull { id -> ALL.firstOrNull { it.id == id } } ?: emptyList()
-        return saved + ALL.filter { it !in saved }
+        // IAs novas (de uma atualização) entram na posição do ranking padrão, não no fim.
+        val out = saved.toMutableList()
+        ALL.forEachIndexed { i, p -> if (p !in out) out.add(i.coerceAtMost(out.size), p) }
+        return out
     }
 
     fun setOrder(ctx: Context, ids: List<String>) = sp(ctx).edit().putString("order", ids.joinToString(",")).apply()
@@ -69,6 +91,7 @@ object Brain {
             "gemini" -> BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }
             "groq" -> prefs.groqKey.ifBlank { BuildConfig.GROQ_API_KEY }
             "openrouter" -> prefs.openrouterKey.ifBlank { BuildConfig.OPENROUTER_API_KEY }
+            "nvidia", "mistral", "cohere", "cloudflare" -> prefs.aiKey(p.keyName)
             "custom" -> prefs.customAiKey
             else -> ""
         }
@@ -77,6 +100,7 @@ object Brain {
     private fun usable(ctx: Context, p: Provider): Boolean {
         if (key(ctx, p).isBlank() || !isOn(ctx, p)) return false
         if (p.id == "custom") { val pr = Prefs(ctx); if (pr.customAiUrl.isBlank() || pr.customAiModel.isBlank()) return false }
+        if (p.id == "cloudflare" && Prefs(ctx).aiKey("cloudflare_account").isBlank()) return false
         return true
     }
 
@@ -111,7 +135,8 @@ object Brain {
         if (all.isEmpty()) throw Gemini.GeminiException("Nenhuma IA ativada. Coloque uma chave em Configurações › Inteligência artificial.")
         // As bloqueadas vão para o fim (ainda tentamos, como último recurso, a que libera primeiro).
         val (free, blocked) = all.partition { sp(ctx).getLong("until_${it.id}", 0) <= now }
-        val queue = free + blocked.sortedBy { sp(ctx).getLong("until_${it.id}", 0) }
+        // Como último recurso, ainda tenta as 2 que liberam primeiro (sem demorar tentando todas).
+        val queue = free + blocked.sortedBy { sp(ctx).getLong("until_${it.id}", 0) }.take(2)
         val errors = mutableListOf<String>()
         for (p in queue) {
             val models = if (p.id == "custom") listOf(Prefs(ctx).customAiModel) else rotate(p.models, sp(ctx).getString("model_${p.id}", null))
@@ -129,7 +154,7 @@ object Brain {
                     }
                     if (code == -1 || msg == "Resposta cancelada.") throw Gemini.GeminiException("Resposta cancelada.", -1)
                     val m = msg.lowercase()
-                    val modelGone = code == 404 || (m.contains("model") && (m.contains("not found") || m.contains("does not exist") || m.contains("decommission") || m.contains("not supported")))
+                    val modelGone = code == 404 || code == 410 || (m.contains("model") && listOf("not found", "does not exist", "decommission", "not supported", "no such", "unknown", "invalid model", "end of life", "deprecated").any { m.contains(it) })
                     if (modelGone) { errors += "${p.name}/$model: modelo indisponível"; continue } // tenta o próximo modelo da mesma IA
                     block(ctx, p, code, m, retry)
                     errors += "${p.name}: ${msg.take(80)}"
@@ -147,10 +172,14 @@ object Brain {
         return when (p.kind) {
             "gemini" -> Gemini.chat(key, model, system, history, onText)
             else -> {
-                val base = if (p.id == "custom") Prefs(ctx).customAiUrl else p.baseUrl
+                val base = when (p.id) {
+                    "custom" -> Prefs(ctx).customAiUrl
+                    "cloudflare" -> "https://api.cloudflare.com/client/v4/accounts/${Prefs(ctx).aiKey("cloudflare_account")}/ai/v1"
+                    else -> p.baseUrl
+                }
                 // Corta o histórico para caber nas cotas menores (Groq grátis: ~8 mil tokens por minuto).
                 val h = if (p.id.startsWith("groq")) history.takeLast(8) else history
-                OpenAiCompat.chat(base, key, model, system, h, p.extra, onText)
+                OpenAiCompat.chat(base, key, model, system, h, p.extra, p.inlineSystem, onText)
             }
         }
     }

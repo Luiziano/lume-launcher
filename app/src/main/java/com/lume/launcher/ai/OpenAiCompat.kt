@@ -26,21 +26,26 @@ object OpenAiCompat {
 
     suspend fun chat(
         baseUrl: String, apiKey: String, model: String, system: String, history: List<ChatMessage>,
-        extra: JSONObject? = null, onText: (String) -> Unit = {},
+        extra: JSONObject? = null, inlineSystem: Boolean = false, onText: (String) -> Unit = {},
     ): String = coroutineScope {
         stopReason = null
         val watchdog = launch { delay(TOTAL_TIMEOUT_MS); stopReason = "A IA demorou demais."; current?.disconnect() }
-        try { request(baseUrl, apiKey, model, system, history, extra, onText) }
+        try { request(baseUrl, apiKey, model, system, history, extra, inlineSystem, onText) }
         catch (e: IOException) { throw ApiException(stopReason ?: "Sem conexão (${e.message ?: "rede"})", if (stopReason == "Resposta cancelada.") -1 else 0) }
         finally { watchdog.cancel(); current = null }
     }
 
     private suspend fun request(
         baseUrl: String, apiKey: String, model: String, system: String, history: List<ChatMessage>,
-        extra: JSONObject?, onText: (String) -> Unit,
+        extra: JSONObject?, inlineSystem: Boolean, onText: (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
-        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
-        history.forEach { m -> msgs.put(JSONObject().put("role", if (m.role == "user") "user" else "assistant").put("content", m.text)) }
+        val msgs = JSONArray()
+        // Alguns modelos (ex.: Gemma) não aceitam instrução de sistema: vai junto da primeira mensagem.
+        if (!inlineSystem) msgs.put(JSONObject().put("role", "system").put("content", system))
+        history.forEachIndexed { i, m ->
+            val text = if (inlineSystem && i == 0) "[Instruções]\n$system\n\n[Mensagem]\n${m.text}" else m.text
+            msgs.put(JSONObject().put("role", if (m.role == "user") "user" else "assistant").put("content", text))
+        }
         val body = JSONObject().put("model", model).put("messages", msgs).put("stream", true).put("temperature", 0.6)
         extra?.keys()?.forEach { k -> body.put(k, extra.get(k)) }
 
@@ -55,6 +60,10 @@ object OpenAiCompat {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.setRequestProperty("Authorization", "Bearer $apiKey")
             conn.setRequestProperty("X-Title", "Lume")
+            if (baseUrl.contains("googleapis.com")) { // chave do Google restrita ao app
+                Gemini.androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
+                Gemini.androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
+            }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = conn.responseCode
             if (code !in 200..299) {

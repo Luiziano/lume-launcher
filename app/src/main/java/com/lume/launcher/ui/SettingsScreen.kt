@@ -355,7 +355,7 @@ private fun AiProvidersSection() {
                 Note(p.note)
                 Spacer(Modifier.height(8.dp))
                 when (p.keyName) {
-                    "gemini" -> Note(if (com.lume.launcher.BuildConfig.GEMINI_API_KEY.isNotBlank()) "A chave do Gemini já vem dentro da Lume." else "Sem chave do Gemini nesta versão.")
+                    "gemini" -> Note(if (p.id == "gemma") "Usa a mesma chave do Gemini, que já vem na Lume." else if (com.lume.launcher.BuildConfig.GEMINI_API_KEY.isNotBlank()) "A chave do Gemini já vem dentro da Lume." else "Sem chave do Gemini nesta versão.")
                     "custom" -> {
                         KeyField("Endereço (ex.: https://api.exemplo.com/v1)", prefs.customAiUrl, secret = false) { prefs.customAiUrl = it; tick++ }
                         KeyField("Chave", prefs.customAiKey) { prefs.customAiKey = it; tick++ }
@@ -363,6 +363,13 @@ private fun AiProvidersSection() {
                     }
                     "groq" -> KeyField("Chave da Groq (gsk_…)", prefs.groqKey) { prefs.groqKey = it; com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
                     "openrouter" -> KeyField("Chave do OpenRouter (sk-or-…)", prefs.openrouterKey) { prefs.openrouterKey = it; com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    "nvidia" -> KeyField("Chave da NVIDIA (nvapi-…)", prefs.aiKey("nvidia")) { prefs.setAiKey("nvidia", it); com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    "mistral" -> KeyField("Chave da Mistral", prefs.aiKey("mistral")) { prefs.setAiKey("mistral", it); com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    "cohere" -> KeyField("Chave da Cohere", prefs.aiKey("cohere")) { prefs.setAiKey("cohere", it); com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    "cloudflare" -> {
+                        KeyField("ID da conta Cloudflare", prefs.aiKey("cloudflare_account"), secret = false) { prefs.setAiKey("cloudflare_account", it); tick++ }
+                        KeyField("Token da API (Workers AI)", prefs.aiKey("cloudflare")) { prefs.setAiKey("cloudflare", it); com.lume.launcher.ai.Brain.resetBlocks(ctx); tick++ }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

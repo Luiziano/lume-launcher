@@ -122,4 +122,7 @@ class Prefs(context: Context) {
     var customAiModel: String
         get() = sp.getString("custom_ai_model", "") ?: ""
         set(v) = sp.edit().putString("custom_ai_model", v.trim()).apply()
+    /** Chaves das outras IAs (NVIDIA, Mistral, Cohere, Cloudflare…), guardadas só no celular. */
+    fun aiKey(name: String): String = sp.getString("ai_key_$name", "") ?: ""
+    fun setAiKey(name: String, v: String) = sp.edit().putString("ai_key_$name", v.trim()).apply()
 }
