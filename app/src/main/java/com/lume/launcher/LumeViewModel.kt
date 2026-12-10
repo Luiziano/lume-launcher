@@ -684,6 +684,10 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Se faltar algo essencial (ex.: a hora do alarme), pergunte antes. Para horários relativos ("daqui a 20 minutos")
             calcule a partir de agora. Se pedirem algo fora da lista, explique que ainda não consegue fazer isso.
             ${Actions.CATALOG.replace("\n", "\n            ")}
+            MENSAGENS: você CONSEGUE mandar mensagem. Quando pedirem "manda no WhatsApp para a mãe que…", use a ação "mensagem"
+            (nunca diga que só consegue abrir o app). Escreva o texto como o usuário falaria, em primeira pessoa, corrigindo
+            erros de ditado, sem inventar nada. Diga algo curto como "Pronto, a mensagem está escrita, é só tocar em enviar".
+            Se a memória souber o nome da pessoa (ex.: a mãe se chama Ana), passe as duas formas: "Mãe|Ana".
 
             Papéis de parede da biblioteca (use o id no campo "tema"): ${library?.items?.joinToString { "${it.id} (${it.title}${if (it.subtitle.isNotBlank()) " – " + it.subtitle else ""})" } ?: "(carregando)"}
 
