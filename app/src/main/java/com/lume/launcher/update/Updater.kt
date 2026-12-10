@@ -20,7 +20,28 @@ data class Release(val version: String, val notes: String, val apkUrl: String, v
 /** Verifica o GitHub Releases e instala a nova versão por cima (sem perder dados). */
 object Updater {
 
+    /**
+     * A API do GitHub sem login aceita só 60 consultas por hora por internet (o Wi-Fi da casa toda conta junto).
+     * Quando ela recusa, descobre a versão pela página normal de Releases, que não tem esse limite.
+     */
     suspend fun latest(): Release? = withContext(Dispatchers.IO) {
+        runCatching { fromApi() }.getOrNull() ?: runCatching { fromPage() }.getOrNull()
+    }
+
+    private fun fromPage(): Release? {
+        val conn = URL("https://github.com/${BuildConfig.GITHUB_REPO}/releases/latest").openConnection() as HttpURLConnection
+        try {
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "Lume-Launcher")
+            conn.connectTimeout = 15_000; conn.readTimeout = 15_000
+            val loc = conn.getHeaderField("Location") ?: return null   // .../releases/tag/v1.21.1
+            val tag = loc.substringAfterLast("/tag/", "").takeIf { it.startsWith("v") } ?: return null
+            val ver = tag.removePrefix("v")
+            return Release(ver, "", "https://github.com/${BuildConfig.GITHUB_REPO}/releases/download/$tag/Lume-$ver.apk", 0L)
+        } finally { conn.disconnect() }
+    }
+
+    private fun fromApi(): Release? {
         val conn = URL("https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest")
             .openConnection() as HttpURLConnection
         try {
@@ -28,13 +49,13 @@ object Updater {
             conn.setRequestProperty("User-Agent", "Lume-Launcher")
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
-            if (conn.responseCode != 200) return@withContext null
+            if (conn.responseCode != 200) return null
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val assets = json.getJSONArray("assets")
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 if (a.getString("name").endsWith(".apk")) {
-                    return@withContext Release(
+                    return Release(
                         version = json.getString("tag_name").removePrefix("v"),
                         notes = json.optString("body", ""),
                         apkUrl = a.getString("browser_download_url"),
@@ -42,7 +63,7 @@ object Updater {
                     )
                 }
             }
-            null
+            return null
         } finally {
             conn.disconnect()
         }

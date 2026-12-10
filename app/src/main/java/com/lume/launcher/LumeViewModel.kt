@@ -772,6 +772,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
                 val r = Updater.latest()
                 prefs.lastUpdateCheck = System.currentTimeMillis()
                 if (r != null && Updater.isNewer(r.version)) update = UpdateState.Available(r)
+                else if (manual && r == null) toast = "Não consegui falar com o GitHub agora. Tente de novo daqui a pouco."
                 else if (manual) toast = "Você já está na versão mais recente (${BuildConfig.VERSION_NAME})"
             } catch (e: Exception) {
                 if (manual) toast = "Não foi possível verificar: ${e.message}"
