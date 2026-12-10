@@ -24,6 +24,8 @@ data class UsageSummary(
     val top: List<Pair<String, Long>>,
     /** Apps mais usados nos últimos 7 dias (para a IA conhecer a rotina). */
     val weekTop: List<Pair<String, Long>> = emptyList(),
+    /** Tempo de uso de hoje por pacote (para mostrar ao lado de cada app na lista). */
+    val todayByPkg: Map<String, Long> = emptyMap(),
 )
 
 /** Tempo de tela por app, calculado só no aparelho (nada sai do celular). */
@@ -90,6 +92,7 @@ object Usage {
             dayLabels = perDay.map { (d, _) -> dayLetter(d.dayOfWeek) },
             top = top,
             weekTop = weekTop,
+            todayByPkg = perDay.last().second,
         )
     }
 

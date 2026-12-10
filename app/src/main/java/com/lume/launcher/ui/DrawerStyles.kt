@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -107,14 +108,17 @@ private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
 fun EssentialList(
     apps: List<AppEntry>, look: DrawerLook, stats: Map<String, LaunchStat>,
     drawer: DrawerDrag, onApp: (AppEntry) -> Unit, modifier: Modifier = Modifier,
+    /** "plain" (texto limpo), "cards" (um cartão por app, com tempo de uso) ou "detailed" (com detalhes embaixo do nome). */
+    variant: String = "plain", usage: Map<String, Long> = emptyMap(),
 ) {
     val secs = remember(apps, look, stats) { sections(apps, look, stats) }
+    val listCards = look.listCards && variant == "plain"
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // Posição de cada título na lista, para as letras do lado pularem direto.
-    val headerAt = remember(secs, look.listCards) {
+    val headerAt = remember(secs, listCards) {
         var i = 0
-        secs.associate { (h, list) -> val at = i; i += (if (h.isNotEmpty()) 1 else 0) + (if (look.listCards) 1 else list.size); h to at }
+        secs.associate { (h, list) -> val at = i; i += (if (h.isNotEmpty()) 1 else 0) + (if (listCards) 1 else list.size); h to at }
     }
     val letters = remember(secs) { if (look.group == "letra") secs.map { it.first } else emptyList() }
     var bubble by remember { mutableStateOf<String?>(null) }
@@ -122,12 +126,12 @@ fun EssentialList(
     Box(modifier.fillMaxWidth()) {
         LazyColumn(
             state = state, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 8.dp, end = if (letters.size > 3) 34.dp else 8.dp, top = 6.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 8.dp, end = if (letters.size > 3) (if (look.curve) 58.dp else 34.dp) else 8.dp, top = 6.dp, bottom = 28.dp),
         ) {
             var n = 0
             secs.forEach { (h, list) ->
                 if (h.isNotEmpty()) item(key = "h|$h") { SectionHeader(h, Modifier.animateItem()) }
-                if (look.listCards) {
+                if (listCards) {
                     val idx = n++
                     item(key = "card|$h") {
                         Box(Modifier.animateItem()) {
@@ -150,14 +154,27 @@ fun EssentialList(
                 } else list.forEach { app ->
                     val idx = n++
                     item(key = "$h|${app.key}") {
-                        Box(Modifier.animateItem()) { Cascade(idx, drawer) { ListRow(app, look) { onApp(app) } } }
+                        Box(Modifier.animateItem()) {
+                            Cascade(idx, drawer) {
+                                when (variant) {
+                                    "cards" -> Box(
+                                        Modifier.padding(horizontal = 4.dp, vertical = (3 * look.gap).dp).clip(RoundedCornerShape(20.dp))
+                                            .background(C.card.copy(alpha = if (C.dark) 0.78f else 0.94f))
+                                    ) {
+                                        ListRow(app, look, trailing = usage[app.pkg]?.takeIf { it >= 60_000 }?.let { com.lume.launcher.data.Usage.format(it) }) { onApp(app) }
+                                    }
+                                    "detailed" -> ListRow(app, look, subtitle = detail(app, stats[app.key])) { onApp(app) }
+                                    else -> ListRow(app, look) { onApp(app) }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         if (letters.size > 3) {
             Scrubber(
-                letters, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
+                letters, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), curve = look.curve,
                 onActive = { bubble = it },
                 onPick = { l -> headerAt[l]?.let { scope.launch { state.scrollToItem(it) } } },
             )
@@ -177,7 +194,10 @@ fun EssentialList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListRow(app: AppEntry, look: DrawerLook, chevron: Boolean = false, onClick: () -> Unit) {
+private fun ListRow(
+    app: AppEntry, look: DrawerLook, chevron: Boolean = false,
+    subtitle: String? = null, trailing: String? = null, onClick: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -190,12 +210,15 @@ private fun ListRow(app: AppEntry, look: DrawerLook, chevron: Boolean = false, o
                 Image(app.icon, null, Modifier.size(look.icon(28, 36, 46)))
                 Spacer(Modifier.width(16.dp))
             }
-            Text(
-                app.label, color = C.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontSize = (listOf(16, 19, 22)[look.iconSize] - if (chevron) 1 else 0).sp,
-                fontWeight = if (look.listIcons) FontWeight.Normal else FontWeight.Light,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    app.label, color = C.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = (listOf(16, 19, 22)[look.iconSize] - if (chevron || subtitle != null) 1 else 0).sp,
+                    fontWeight = if (look.listIcons || subtitle != null) FontWeight.Normal else FontWeight.Light,
+                )
+                if (subtitle != null) Text(subtitle, color = C.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (trailing != null) Text(trailing, color = C.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
             if (chevron) Text("›", color = C.muted, fontSize = 22.sp)
         }
         AppMenu(app, menu) { menu = false }
@@ -204,7 +227,7 @@ private fun ListRow(app: AppEntry, look: DrawerLook, chevron: Boolean = false, o
 
 /** Letras na lateral: tocar ou arrastar o dedo pula para a letra. */
 @Composable
-private fun Scrubber(letters: List<String>, modifier: Modifier, onActive: (String?) -> Unit, onPick: (String) -> Unit) {
+private fun Scrubber(letters: List<String>, modifier: Modifier, curve: Boolean = false, onActive: (String?) -> Unit, onPick: (String) -> Unit) {
     val haptic = LocalHapticFeedback.current
     var height by remember { mutableIntStateOf(1) }
     var active by remember { mutableStateOf<String?>(null) }
@@ -216,18 +239,24 @@ private fun Scrubber(letters: List<String>, modifier: Modifier, onActive: (Strin
         }
     }
     fun end() { active = null; onActive(null) }
+    val activeIdx = letters.indexOf(active)
     Column(
-        modifier.width(26.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }
+        modifier.width(if (curve) 54.dp else 26.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }
             .pointerInput(letters) {
                 detectVerticalDragGestures(onDragStart = { at(it.y) }, onDragEnd = ::end, onDragCancel = ::end) { c, _ -> c.consume(); at(c.position.y) }
             }
             .pointerInput(letters) { detectTapGestures(onPress = { at(it.y); tryAwaitRelease(); end() }) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        letters.forEach {
+        letters.forEachIndexed { i, it ->
+            // Em curva: as letras formam um arco e as perto do dedo crescem e se afastam (efeito lupa).
+            val t = if (letters.size > 1) i / (letters.size - 1f) else 0.5f
+            val bow = if (curve) (kotlin.math.sin(t * Math.PI) * 22).toFloat() else 0f
+            val near = if (curve && activeIdx >= 0) (1f - kotlin.math.abs(i - activeIdx) / 3f).coerceAtLeast(0f) else 0f
             Text(
-                it, fontSize = 11.sp, fontWeight = if (it == active) FontWeight.Bold else FontWeight.Medium,
-                color = if (it == active) C.accentText else C.muted, modifier = Modifier.padding(vertical = 1.5.dp)
+                it, fontSize = (11 + 7 * near).sp, fontWeight = if (it == active) FontWeight.Bold else FontWeight.Medium,
+                color = if (it == active) C.accentText else C.muted,
+                modifier = Modifier.padding(vertical = 1.5.dp).offset(x = (-bow - 16 * near).dp)
             )
         }
     }
@@ -445,6 +474,143 @@ private fun CategoryCard(name: String, apps: List<AppEntry>, look: DrawerLook, i
                 modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(12.dp))
                     .clickable { open = !open }.padding(horizontal = 14.dp, vertical = 8.dp)
             )
+        }
+    }
+}
+
+
+/** "Social · aberto há 2 h" (estilo Detalhada). */
+private fun detail(app: AppEntry, st: LaunchStat?): String {
+    val ago = st?.let {
+        val m = (System.currentTimeMillis() - it.last) / 60_000
+        when {
+            m < 1 -> "aberto agora"
+            m < 60 -> "aberto há $m min"
+            m < 24 * 60 -> "aberto há ${m / 60} h"
+            m < 48 * 60 -> "aberto ontem"
+            else -> "aberto há ${m / (24 * 60)} dias"
+        }
+    } ?: "ainda não aberto pela Lume"
+    return "${app.category} · $ago"
+}
+
+// ---------- Menu Iniciar ----------
+
+@Composable
+fun StartMenu(
+    apps: List<AppEntry>, look: DrawerLook, stats: Map<String, LaunchStat>, favorites: List<String>,
+    drawer: DrawerDrag, onApp: (AppEntry) -> Unit, modifier: Modifier = Modifier,
+) {
+    // Fixados: os favoritos da tela inicial; se não tiver, os mais abertos.
+    val pinned = remember(apps, favorites, stats) {
+        val fav = favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
+        (fav + apps.filter { stats[it.key] != null && it !in fav }.sortedByDescending { stats[it.key]!!.count })
+            .ifEmpty { apps }.take(8)
+    }
+    val all = remember(apps, look, stats) { sorted(apps, look, stats) }
+    var asList by remember { mutableStateOf(false) }
+    val cols = 4
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(cols), modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy((10 * look.gap).dp),
+    ) {
+        item(key = "pinned", span = { GridItemSpan(maxLineSpan) }) {
+            Cascade(0, drawer) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(C.card.copy(alpha = if (C.dark) 0.7f else 0.9f)).padding(12.dp)
+                ) {
+                    Text("Fixados", color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                    pinned.chunked(cols).forEach { row ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            row.forEach { app -> Box(Modifier.weight(1f)) { GridCell(app, look, look.icon(38, 46, 54)) { onApp(app) } } }
+                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "allbar", span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Todos os apps", color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).background(C.text.copy(alpha = 0.08f)).padding(2.dp)) {
+                    listOf(false to "Grade", true to "Lista").forEach { (v, t) ->
+                        Text(
+                            t, color = if (asList == v) Color(0xFF1A1300) else C.text, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (asList == v) Amber else Color.Transparent)
+                                .clickable { asList = v }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+        all.forEachIndexed { i, app ->
+            if (asList) item(key = "l|${app.key}", span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.animateItem()) { Cascade(i + 2, drawer) { ListRow(app, look) { onApp(app) } } }
+            } else item(key = "g|${app.key}") {
+                Box(Modifier.animateItem()) { Cascade(i / cols + 2, drawer) { GridCell(app, look, look.icon(42, 50, 58)) { onApp(app) } } }
+            }
+        }
+    }
+}
+
+// ---------- Categorias ----------
+
+@Composable
+fun CategoryList(
+    apps: List<AppEntry>, look: DrawerLook, stats: Map<String, LaunchStat>,
+    drawer: DrawerDrag, onApp: (AppEntry) -> Unit, modifier: Modifier = Modifier,
+) {
+    val cats = remember(apps, look, stats) {
+        val by = sorted(apps, look, stats).groupBy { it.category }
+        AppCategory.ORDER.mapNotNull { c -> by[c]?.takeIf { it.isNotEmpty() }?.let { c to it } }
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy((10 * look.gap).dp),
+    ) {
+        cats.forEachIndexed { i, (name, list) ->
+            item(key = "c|$name") {
+                Box(Modifier.animateItem()) {
+                    Cascade(i, drawer) {
+                        val isOpen = open == name
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                                .background(C.card.copy(alpha = if (C.dark) 0.78f else 0.94f))
+                                .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 500f))
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { open = if (isOpen) null else name }.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Mini-ícones da categoria (2x2), como uma capa.
+                                Column(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(C.text.copy(alpha = 0.07f)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    list.take(4).chunked(2).forEach { r ->
+                                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            r.forEach { Image(it.icon, null, Modifier.weight(1f).fillMaxSize()) }
+                                            if (r.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                    Text(name, color = C.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${list.size} app${if (list.size == 1) "" else "s"}", color = C.muted, fontSize = 13.sp)
+                                }
+                                Text(if (isOpen) "⌃" else "›", color = C.muted, fontSize = 22.sp)
+                            }
+                            if (isOpen) list.chunked(4).forEach { row ->
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                    row.forEach { app -> Box(Modifier.weight(1f)) { GridCell(app, look, look.icon(42, 50, 58)) { onApp(app) } } }
+                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                            if (isOpen) Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }

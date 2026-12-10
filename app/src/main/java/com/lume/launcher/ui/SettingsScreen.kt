@@ -248,6 +248,7 @@ private fun AppListPage(vm: LumeViewModel) {
     val look = vm.drawerLook
     fun set(l: com.lume.launcher.data.DrawerLook) = vm.updateDrawerLook(l)
     val style = look.style
+    val listLike = style == com.lume.launcher.data.DrawerStyle.LIST || style == com.lume.launcher.data.DrawerStyle.CARDS || style == com.lume.launcher.data.DrawerStyle.DETAILED
 
     Card("Estilo") {
         com.lume.launcher.data.DrawerStyle.entries.forEach { st ->
@@ -276,20 +277,27 @@ private fun AppListPage(vm: LumeViewModel) {
             Choice("Colunas", listOf(3 to "3", 4 to "4", 5 to "5"), look.columns) { set(look.copy(columns = it)) }
         if (style == com.lume.launcher.data.DrawerStyle.GRID)
             Toggle("Abas de categoria no topo", look.tabs) { set(look.copy(tabs = it)) }
-        if (style == com.lume.launcher.data.DrawerStyle.LIST) {
+        if (listLike) {
             Toggle("Mostrar ícones na lista", look.listIcons) { set(look.copy(listIcons = it)) }
-            Toggle("Lista em cartões (estilo iPhone)", look.listCards) { set(look.copy(listCards = it)) }
-        } else if (style == com.lume.launcher.data.DrawerStyle.GRID || style == com.lume.launcher.data.DrawerStyle.FLOW)
+            if (style == com.lume.launcher.data.DrawerStyle.LIST) Toggle("Lista em cartões (estilo iPhone)", look.listCards) { set(look.copy(listCards = it)) }
+            if (look.group == "letra") Toggle("Letras do lado em curva", look.curve) { set(look.copy(curve = it)) }
+        } else if (style == com.lume.launcher.data.DrawerStyle.GRID || style == com.lume.launcher.data.DrawerStyle.FLOW || style == com.lume.launcher.data.DrawerStyle.START || style == com.lume.launcher.data.DrawerStyle.CATEGORIES)
             Toggle("Mostrar nomes dos apps", look.showNames) { set(look.copy(showNames = it)) }
     }
 
     Card("Organização") {
         Choice("Ordem", listOf("az" to "A–Z", "uso" to "Mais usados"), look.sort) { set(look.copy(sort = it)) }
-        if (style == com.lume.launcher.data.DrawerStyle.LIST)
+        if (listLike)
             Choice("Agrupar", listOf("nenhum" to "Nenhum", "letra" to "Por letra", "categoria" to "Categoria"), look.group) { set(look.copy(group = it)) }
         else if (style == com.lume.launcher.data.DrawerStyle.GRID || style == com.lume.launcher.data.DrawerStyle.BLOCKS)
             Choice("Agrupar", listOf("nenhum" to "Nenhum", "categoria" to "Categoria"), if (look.group == "categoria") "categoria" else "nenhum") { set(look.copy(group = it)) }
-        else Note(if (style == com.lume.launcher.data.DrawerStyle.FLOW) "O Essential Flow já agrupa por categoria e mostra os recentes no topo." else "As pastas já agrupam os apps por categoria.")
+        else Note(when (style) {
+            com.lume.launcher.data.DrawerStyle.FLOW -> "O Essential Flow já agrupa por categoria e mostra os recentes no topo."
+            com.lume.launcher.data.DrawerStyle.START -> "No Menu Iniciar, os fixados são os seus favoritos da tela inicial (ou os mais abertos)."
+            com.lume.launcher.data.DrawerStyle.CATEGORIES -> "Os apps já ficam separados por categoria."
+            else -> "As pastas já agrupam os apps por categoria."
+        })
+        if (style == com.lume.launcher.data.DrawerStyle.CARDS && vm.usage == null) { Spacer(Modifier.height(6.dp)); Note("Para mostrar o tempo de uso ao lado de cada app, libere “Acesso ao uso” em Configurações › Tempo de tela.") }
         if (look.sort == "uso") { Spacer(Modifier.height(6.dp)); Note("“Mais usados” aprende com os apps que você abre pela Lume.") }
     }
 

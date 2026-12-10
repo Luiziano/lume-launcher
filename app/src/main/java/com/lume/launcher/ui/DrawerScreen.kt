@@ -201,6 +201,10 @@ fun DrawerScreen(vm: LumeViewModel, drawer: DrawerDrag) {
                 }
             } else when (look.style) {
                 DrawerStyle.LIST -> EssentialList(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.CARDS -> EssentialList(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f), variant = "cards", usage = vm.usage?.todayByPkg ?: emptyMap())
+                DrawerStyle.DETAILED -> EssentialList(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f), variant = "detailed")
+                DrawerStyle.START -> StartMenu(vm.apps, look, vm.launchStats, vm.favorites, drawer, ::launch, Modifier.weight(1f))
+                DrawerStyle.CATEGORIES -> CategoryList(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
                 DrawerStyle.GRID -> EssentialGrid(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
                 DrawerStyle.FLOW -> EssentialFlow(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))
                 DrawerStyle.BLOCKS -> BigBlocks(vm.apps, look, vm.launchStats, drawer, ::launch, Modifier.weight(1f))

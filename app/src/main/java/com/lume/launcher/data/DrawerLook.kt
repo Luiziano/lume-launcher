@@ -9,6 +9,10 @@ enum class DrawerStyle(val id: String, val title: String, val desc: String) {
     LIST("lista", "Essential List", "Lista vertical, limpa e rápida, com letras do lado para pular"),
     GRID("grade", "Essential Grid", "Grade tradicional de ícones, com 3, 4 ou 5 colunas"),
     FLOW("flow", "Essential Flow", "Apps recentes e categorias em cartões, com animações"),
+    CARDS("cartoes", "Cartões", "Cada app num cartão, com o tempo de uso de hoje ao lado"),
+    DETAILED("detalhada", "Detalhada", "Nome, categoria e quando você abriu cada app por último"),
+    START("iniciar", "Menu Iniciar", "Fixados no topo e todos os apps embaixo, como no computador"),
+    CATEGORIES("categorias", "Categorias", "Lista de categorias; toque numa para ver os apps dela"),
     BLOCKS("blocos", "Blocos grandes", "Botões grandes e coloridos, 2 por linha, fáceis de tocar"),
     FOLDERS("pastas", "Pastas", "Apps guardados em pastas por categoria");
 
@@ -27,6 +31,8 @@ data class DrawerLook(
     val listCards: Boolean = false,
     /** Abas de categoria no topo da grade. */
     val tabs: Boolean = false,
+    /** Letras da lateral em curva, crescendo perto do dedo. */
+    val curve: Boolean = false,
     /** "az" ou "uso" (mais usados primeiro). */
     val sort: String = "az",
     /** "nenhum", "letra" ou "categoria". */
@@ -36,7 +42,7 @@ data class DrawerLook(
 ) {
     fun toJson(): String = JSONObject()
         .put("style", style.id).put("columns", columns).put("iconSize", iconSize).put("spacing", spacing)
-        .put("showNames", showNames).put("listIcons", listIcons).put("listCards", listCards).put("tabs", tabs).put("sort", sort).put("group", group).put("theme", theme)
+        .put("showNames", showNames).put("listIcons", listIcons).put("listCards", listCards).put("tabs", tabs).put("curve", curve).put("sort", sort).put("group", group).put("theme", theme)
         .toString()
 
     companion object {
@@ -51,6 +57,7 @@ data class DrawerLook(
                 listIcons = j.optBoolean("listIcons", true),
                 listCards = j.optBoolean("listCards", false),
                 tabs = j.optBoolean("tabs", false),
+                curve = j.optBoolean("curve", false),
                 sort = j.optString("sort", "az").takeIf { it in setOf("az", "uso") } ?: "az",
                 group = j.optString("group", "letra").takeIf { it in setOf("nenhum", "letra", "categoria") } ?: "letra",
                 theme = j.optString("theme", "auto").takeIf { it in setOf("auto", "claro", "escuro") } ?: "auto",
