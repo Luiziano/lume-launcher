@@ -212,7 +212,7 @@ object Learner {
         apps.keys().asSequence().toList().map { pkg ->
             val a = apps.getJSONObject(pkg)
             val taps = a.optJSONObject("taps") ?: JSONObject()
-            AppInfo(pkg, a.optString("label", pkg), taps.keys().asSequence().sumOf { taps.optInt(it) },
+            AppInfo(pkg, a.optString("label").ifBlank { appLabel(ctx, pkg) }, taps.keys().asSequence().sumOf { taps.optInt(it) },
                 a.optJSONArray("traces")?.length() ?: 0, a.optJSONArray("recipes")?.length() ?: 0, a.optString("notes"))
         }.sortedByDescending { it.taps + it.recipes * 5 }
     }

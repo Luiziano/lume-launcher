@@ -701,7 +701,9 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             AÇÕES NO CELULAR: quando o usuário pedir para fazer algo que está na lista abaixo, faça de verdade colocando no FINAL
             da resposta uma linha [[acao: {json}]] por ação, com JSON válido, e diga em poucas palavras o que fez.
             Se faltar algo essencial (ex.: a hora do alarme), pergunte antes. Para horários relativos ("daqui a 20 minutos")
-            calcule a partir de agora. Se pedirem algo fora da lista, explique que ainda não consegue fazer isso.
+            calcule a partir de agora. Se não houver uma ação específica na lista, NÃO diga que não consegue: use "fazer_no_app"
+            (ela mexe em qualquer app e em qualquer configuração — ex.: tema escuro, modo avião, brilho, toque, Wi-Fi, apps).
+            Só diga que não pode quando for banco, pagamento, galeria de fotos ou senhas.
             ${Actions.CATALOG.replace("\n", "\n            ")}
             COMO PENSAR (muito importante):
             - Faça EXATAMENTE o que foi pedido, nem mais nem menos. "Abre a conversa da Ana" = ação "abrir_conversa" e pronto:

@@ -41,7 +41,7 @@ object Actions {
         {"tipo":"ligar","numero":"11999999999"}
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
         {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}
-        {"tipo":"configuracao","qual":"wifi"}   (qual: wifi, bluetooth, som, tela, bateria, apps, geral)
+        {"tipo":"configuracao","qual":"wifi"}   (só ABRE a tela: wifi, bluetooth, som, tela, bateria, apps, geral; para MUDAR algo lá use fazer_no_app)
         {"tipo":"rotina","titulo":"Treinar","emoji":"💪","hora":18,"minuto":0,"duracao":60,"dias":["seg","qua","sex"],"avisar":true,"antes":10}   (cria ou atualiza um horário da rotina; dias opcional = todo dia; duracao em minutos, 0 = sem duração; antes = avisar quantos minutos antes)
         {"tipo":"apagar_rotina","titulo":"Treinar"}
         {"tipo":"limpeza"}   (abre a tela de Limpeza com os apps parados há 30+ dias, para desinstalar)

@@ -40,11 +40,11 @@ object Brain {
             "groq", "https://console.groq.com/keys", "Muito rápida. Grátis: ~30 pedidos/min e ~1.000/dia, renova todo dia.",
             JSONObject().put("reasoning_effort", "low")),
         Provider("nvidia", "Kimi / Mistral Large / Nemotron", "NVIDIA", "openai", "https://integrate.api.nvidia.com/v1",
-            listOf("moonshotai/kimi-k3.1-pro", "mistralai/mistral-large-4-1t-a52b", "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash"),
+            listOf("mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash"),
             "nvidia", "https://build.nvidia.com/settings/api-keys", "Modelos grandes. Grátis: 40 pedidos por minuto, sem limite diário fixo."),
         Provider("mistral", "Mistral Medium / Small", "Mistral", "openai", "https://api.mistral.ai/v1",
             listOf("mistral-medium-latest", "mistral-small-latest"),
-            "mistral", "https://console.mistral.ai/api-keys", "Plano grátis “Experiment” (renova todo mês). Em algumas contas a Mistral passou a pedir cobrança: use “Testar”."),
+            "mistral", "https://console.mistral.ai/api-keys", "A Mistral passou a exigir pagamento para usar a API (dez/2026). Fica desligada; ligue só se você ativar o plano pago."),
         Provider("gemini_lite", "Gemini Flash-Lite", "Google", "gemini", "", listOf("gemini-flash-lite-latest", "gemini-2.5-flash-lite"),
             "gemini", "https://aistudio.google.com/apikey", "A que a Lume já usava; cota grátis maior, renova todo dia."),
         Provider("cloudflare", "GPT-OSS / Llama", "Cloudflare", "openai", "",
@@ -53,7 +53,7 @@ object Brain {
         Provider("cohere", "Command A", "Cohere", "openai", "https://api.cohere.ai/compatibility/v1", listOf("command-a-03-2025", "command-r-plus"),
             "cohere", "https://dashboard.cohere.com/api-keys", "Chave de teste grátis: 1.000 pedidos por mês (renova todo mês), uso pessoal."),
         Provider("gemma", "Gemma", "Google", "openai", "https://generativelanguage.googleapis.com/v1beta/openai",
-            listOf("gemma-4-31b-it", "gemma-3-27b-it"),
+            listOf("gemma-4-31b-it"),
             "gemini", "https://aistudio.google.com/apikey", "Mesma chave do Gemini, cota separada e grande. Mais simples, ótima reserva.",
             inlineSystem = true),
         Provider("groq_small", "Qwen / GPT-OSS 20B", "Groq", "openai", "https://api.groq.com/openai/v1",
@@ -81,7 +81,7 @@ object Brain {
 
     fun setOrder(ctx: Context, ids: List<String>) = sp(ctx).edit().putString("order", ids.joinToString(",")).apply()
 
-    fun isOn(ctx: Context, p: Provider) = sp(ctx).getBoolean("on_${p.id}", true)
+    fun isOn(ctx: Context, p: Provider) = sp(ctx).getBoolean("on_${p.id}", p.id != "mistral")
     fun setOn(ctx: Context, p: Provider, on: Boolean) = sp(ctx).edit().putBoolean("on_${p.id}", on).apply()
 
     fun key(ctx: Context, p: Provider): String {
@@ -163,6 +163,9 @@ object Brain {
                     val m = msg.lowercase()
                     val modelGone = code == 404 || code == 410 || (m.contains("model") && listOf("not found", "does not exist", "decommission", "not supported", "no such", "unknown", "invalid model", "end of life", "deprecated").any { m.contains(it) })
                     if (modelGone) { errors += "${p.name}/$model: modelo indisponível"; continue } // tenta o próximo modelo da mesma IA
+                    // Modelo lotado ou lento agora: os outros modelos da mesma empresa costumam estar livres.
+                    val busy = code == 503 || code == 504 || code == 0 || m.contains("overload") || m.contains("high demand") || m.contains("demorou") || m.contains("timed out") || m.contains("timeout")
+                    if (busy && model != models.last()) { errors += "${p.name}/$model: ocupado"; continue }
                     block(ctx, p, code, m, retry)
                     errors += "${p.name}: ${msg.take(80)}"
                     break // próxima IA
