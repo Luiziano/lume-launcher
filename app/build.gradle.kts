@@ -34,20 +34,15 @@ android {
         versionCode = versionCodeOf(appVersion)
         versionName = appVersion
         buildConfigField("String", "GITHUB_REPO", "\"Luiziano/lume-launcher\"")
-        // Chave do Gemini embutida no APK: vem do Secret GEMINI_API_KEY (GitHub) ou de
-        // geminiKey= em ~/.lume-launcher/keystore.properties (PC). Nunca fica no código.
         // Só os processadores de celulares de verdade (+ x86_64 do emulador): APK menor com o "ouvido" offline.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
-        val geminiKey = (secret("GEMINI_API_KEY", "geminiKey") ?: "").trim()
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
-        // Chaves extras (opcionais) das outras IAs, mesma ideia: Secret no GitHub ou o arquivo do PC.
-        buildConfigField("String", "GROQ_API_KEY", "\"${(secret("GROQ_API_KEY", "groqKey") ?: "").trim()}\"")
-        buildConfigField("String", "OPENROUTER_API_KEY", "\"${(secret("OPENROUTER_API_KEY", "openrouterKey") ?: "").trim()}\"")
-        buildConfigField("String", "NVIDIA_API_KEY", "\"${(secret("NVIDIA_API_KEY", "nvidiaKey") ?: "").trim()}\"")
-        buildConfigField("String", "MISTRAL_API_KEY", "\"${(secret("MISTRAL_API_KEY", "mistralKey") ?: "").trim()}\"")
-        buildConfigField("String", "COHERE_API_KEY", "\"${(secret("COHERE_API_KEY", "cohereKey") ?: "").trim()}\"")
-        buildConfigField("String", "CLOUDFLARE_API_TOKEN", "\"${(secret("CLOUDFLARE_API_TOKEN", "cloudflareToken") ?: "").trim()}\"")
-        buildConfigField("String", "CLOUDFLARE_ACCOUNT_ID", "\"${(secret("CLOUDFLARE_ACCOUNT_ID", "cloudflareAccount") ?: "").trim()}\"")
+        // NENHUMA chave de IA vai no APK. O app fala com o "porteiro" da Lume (Worker na Cloudflare),
+        // que guarda as chaves. No APK só vão o endereço do porteiro e o segredo do app, embaralhado.
+        buildConfigField("String", "LUME_PROXY_URL", "\"${(secret("LUME_PROXY_URL", "proxyUrl") ?: "").trim()}\"")
+        val appToken = (secret("LUME_APP_TOKEN", "appToken") ?: "").trim()
+        val salt = intArrayOf(0x4c, 0x75, 0x6d, 0x65, 0x2a, 0x9e, 0x13, 0x77, 0xc4, 0x58, 0x21, 0xb6, 0x0f, 0xe3, 0x5a, 0x91)
+        val tokenX = appToken.toByteArray().mapIndexed { i, b -> "%02x".format((b.toInt() and 0xff) xor salt[i % salt.size]) }.joinToString("")
+        buildConfigField("String", "LUME_APP_TOKEN_X", "\"$tokenX\"")
     }
 
     signingConfigs {

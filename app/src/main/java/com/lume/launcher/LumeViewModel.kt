@@ -164,7 +164,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             ?.lowercase()?.replaceFirstChar { it.uppercase() }
 
     /** A IA já vem pronta no APK; uma chave salva manualmente (versões antigas) só é usada se o APK não tiver. */
-    private val apiKey get() = BuildConfig.GEMINI_API_KEY.ifBlank { geminiKey }
+    private val apiKey get() = com.lume.launcher.ai.Endpoints.keyOr(geminiKey)
     val aiReady get() = apiKey.isNotBlank() || com.lume.launcher.ai.Brain.anyReady(getApplication())
 
     init {
@@ -217,9 +217,17 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
     var settingsPageRequest by mutableStateOf<String?>(null)
 
     /** A janela de voz põe aqui o "peça para desbloquear" quando a Lume foi chamada com o celular bloqueado. */
-    fun allowedAppLabels(): String {
-        val allowed = com.lume.launcher.data.Prefs(getApplication()).allowedApps
-        return apps.filter { it.pkg in allowed }.joinToString { it.label }.ifBlank { "(nenhum)" }
+
+    /** O que está aberto por baixo da Lume e o texto da tela (nunca de banco, galeria ou senhas). */
+    private fun screenContext(): String {
+        val s = com.lume.launcher.agent.LumeControlService.instance ?: return ""
+        val pkg = s.appBelow() ?: return ""
+        val ctx = getApplication<android.app.Application>()
+        val label = runCatching { ctx.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+        val head = "TELA ATUAL: por baixo da Lume está aberto o app $label" + (s.chatNameBelow()?.let { " na conversa com $it" } ?: "") + "."
+        if (com.lume.launcher.agent.Privacy.isBlocked(ctx, pkg)) return "$head (É app de banco, galeria ou senhas: você NÃO vê essa tela e não mexe nela.)"
+        val text = s.screenText(2000)?.second?.takeIf { it.isNotBlank() } ?: return head
+        return "$head\nTEXTO NA TELA (use se o usuário perguntar sobre o que está na tela, pedir resumo, tradução, resposta etc.):\n$text"
     }
 
     var unlockGate: (suspend () -> Boolean)? = null
@@ -705,10 +713,7 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             - Se o usuário corrigir você, aceite e refaça do jeito dele, sem discutir nem se desculpar demais.
             - Nunca diga que fez algo que ainda vai acontecer (ações rodam depois da sua resposta): diga "vou…" / "abrindo…".
             - Em voz, responda curto e direto (1 ou 2 frases), sem listas.
-            ${com.lume.launcher.agent.LumeControlService.instance?.let { s -> s.appBelow()?.let { pkg ->
-                val label = runCatching { getApplication<android.app.Application>().packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
-                "TELA ATUAL: por baixo da Lume está aberto o app $label" + (s.chatNameBelow()?.let { " na conversa com $it" } ?: "") + "."
-            } } ?: ""}
+            ${screenContext()}
             MENSAGENS: você CONSEGUE mandar mensagem. Quando pedirem "manda no WhatsApp para a mãe que…", use a ação "mensagem".
             No WhatsApp a Lume entra no app, procura a pessoa NA LISTA DO PRÓPRIO WHATSAPP, abre a conversa e escreve.
             Escreva o texto como o usuário falaria, em primeira pessoa, corrigindo erros de ditado, sem inventar nada.
@@ -716,9 +721,12 @@ class LumeViewModel(app: Application) : AndroidViewModel(app) {
             Se a memória souber o nome da pessoa (ex.: a mãe se chama Ana), passe as formas: "Mãe|Ana".
             LIGAÇÕES: "liga para a mãe por vídeo no WhatsApp" → ação "chamada" com "video":true (ou false para voz).
             Sem WhatsApp na frase, é ligação normal ("app":"telefone").
-            OUTROS APPS: a Lume pode MEXER nestes apps liberados pelo usuário: ${allowedAppLabels()}.
-            Para tarefas neles (ex.: "toca a playlist X no Spotify", "pesquisa Y no YouTube") use a ação "fazer_no_app"
-            com a tarefa bem explicada. Se o app não estiver liberado, diga para liberar em Configurações › Apps liberados.
+            QUALQUER APP: a Lume consegue MEXER em qualquer app do celular e nas configurações, tocando na tela pelo usuário
+            (e aprende vendo como ele usa cada app). Para tarefas assim — criar e-mail, fazer currículo no Canva, editar no CapCut,
+            perguntar algo a outra IA, mudar uma configuração, postar, pesquisar dentro de um app — use a ação "fazer_no_app"
+            com a tarefa COMPLETA e bem explicada (inclua os textos que ela vai precisar digitar, já bem escritos).
+            Se o usuário não disser o app, escolha o melhor entre os instalados (ou deixe "app" vazio para usar o que está aberto).
+            NUNCA em apps de banco, pagamento, galeria de fotos ou senhas: nesses ela não olha nem mexe — explique isso com gentileza.
 
             Papéis de parede da biblioteca (use o id no campo "tema"): ${library?.items?.joinToString { "${it.id} (${it.title}${if (it.subtitle.isNotBlank()) " – " + it.subtitle else ""})" } ?: "(carregando)"}
 

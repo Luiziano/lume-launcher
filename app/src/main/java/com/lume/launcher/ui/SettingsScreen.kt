@@ -77,7 +77,7 @@ import com.lume.launcher.data.Usage
 private enum class Page(val title: String) {
     Main("Configurações"), Account("Conta e nuvem"), Wallpapers("Papel de parede"), HomeScreen("Tela inicial"),
     Ai("Inteligência artificial"), Memory("Memória da Lume"), Voice("Lume por voz"), ScreenTime("Tempo de tela"),
-    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"), AllowedApps("Apps liberados"),
+    Backup("Backup"), Cleanup("Limpeza"), Updates("Atualizações"), About("Sobre a Lume"), Permissions("Permissões"), AllowedApps("Privacidade e aprendizado"),
 }
 
 @Composable
@@ -183,8 +183,8 @@ private fun MainPage(vm: LumeViewModel, go: (Page) -> Unit) {
             Item(IconBulb, Color(0xFFFF4F8B), "Memória da Lume", "${vm.memories.size} coisas sobre você") { go(Page.Memory) }
             Item(MicIcon, Color(0xFFEF6C2F), "Lume por voz", "Chamar a Lume em qualquer tela") { go(Page.Voice) }
             val missing = remember { permissionList(ctx).count { !it.ok() } }
-            val allowedCount = remember { com.lume.launcher.data.Prefs(ctx).allowedApps.count { p -> vm.apps.any { it.pkg == p } } }
-            Item(IconSparkles, Color(0xFF6366F1), "Apps liberados", "A Lume pode mexer em $allowedCount app${if (allowedCount == 1) "" else "s"}") { go(Page.AllowedApps) }
+            val learned = remember { com.lume.launcher.agent.Learner.summary(ctx).size }
+            Item(IconSparkles, Color(0xFF6366F1), "Privacidade e aprendizado", if (com.lume.launcher.data.Prefs(ctx).learning) "Aprendendo com $learned app${if (learned == 1) "" else "s"} · banco e galeria nunca" else "Aprendizado desligado") { go(Page.AllowedApps) }
             Item(Icons.Default.Lock, Color(0xFF22A06B), "Permissões", if (missing == 0) "Tudo liberado" else "$missing para liberar", badge = missing > 0) { go(Page.Permissions) }
         }
         Group("Sistema") {
@@ -355,11 +355,11 @@ private fun AiProvidersSection() {
                 Note(p.note)
                 Spacer(Modifier.height(8.dp))
                 if (p.keyName != "gemini" && com.lume.launcher.ai.Brain.embedded(p)) {
-                    Note("✓ A chave já vem dentro da Lume. Só preencha abaixo se quiser usar outra.")
+                    Note("✓ Já funciona sem colar nada: a chave fica protegida no servidor da Lume, fora do APK. Só preencha abaixo se quiser usar a sua.")
                     Spacer(Modifier.height(4.dp))
                 }
                 when (p.keyName) {
-                    "gemini" -> Note(if (p.id == "gemma") "Usa a mesma chave do Gemini, que já vem na Lume." else if (com.lume.launcher.BuildConfig.GEMINI_API_KEY.isNotBlank()) "A chave do Gemini já vem dentro da Lume." else "Sem chave do Gemini nesta versão.")
+                    "gemini" -> Note(if (com.lume.launcher.ai.Endpoints.hasProxy) "✓ Já funciona sem colar nada (chave protegida no servidor da Lume, fora do APK)." else "Sem chave do Gemini nesta versão: cole a sua em Configurações › IA.")
                     "custom" -> {
                         KeyField("Endereço (ex.: https://api.exemplo.com/v1)", prefs.customAiUrl, secret = false) { prefs.customAiUrl = it; tick++ }
                         KeyField("Chave", prefs.customAiKey) { prefs.customAiKey = it; tick++ }
@@ -813,37 +813,85 @@ private fun PermissionsPage() {
     }
 }
 
-// ---------------- Apps liberados ----------------
+// ---------------- Privacidade e aprendizado ----------------
 
 @Composable
 private fun AllowedAppsPage(vm: LumeViewModel) {
     val ctx = LocalContext.current
     val prefs = remember { com.lume.launcher.data.Prefs(ctx) }
-    var allowed by remember { mutableStateOf(prefs.allowedApps) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    var learning by remember { mutableStateOf(prefs.learning) }
+    var blocked by remember { mutableStateOf(prefs.blockedApps) }
     val control = remember { com.lume.launcher.agent.LumeControlService.isEnabled(ctx) }
+    val learned = remember(tick) { com.lume.launcher.agent.Learner.summary(ctx) }
+
     Card {
-        Text("Em quais apps a Lume pode mexer?", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        Text("A Lume mexe em qualquer app por você", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
-        Note("Nos apps marcados, quando você pede, a Lume abre o app, olha a tela e toca, digita e rola por você (ex.: “Lume, toca louvor no Spotify”, “Lume, liga por vídeo para a mãe”). Nos outros ela só pode abrir. Apps de banco e senhas ficam sempre de fora.")
+        Note("Peça: “cria um e-mail para…”, “faz meu currículo no Canva”, “pergunta no ChatGPT…”, “liga o modo avião”. Ela abre o app, olha a tela e toca por você, e pede confirmação antes de enviar, ligar, publicar ou apagar. Também lê a tela quando você pergunta sobre ela.")
         if (!control) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { com.lume.launcher.agent.LumeControlService.openSettings(ctx) }) { Text("Ativar “Controlar apps” primeiro") }
         }
     }
-    val sorted = remember(vm.apps, allowed) { vm.apps.distinctBy { it.pkg }.sortedWith(compareBy({ it.pkg !in allowed }, { it.label.lowercase() })) }
+
+    Card("Modo aprendizagem") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Aprender com o meu uso", color = C.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = learning, onCheckedChange = { learning = it; prefs.learning = it })
+        }
+        Spacer(Modifier.height(4.dp))
+        Note("Enquanto você usa o celular, a Lume anota ONDE você toca em cada app (o nome do botão e a tela) para aprender a fazer igual — ex.: onde fica a ligação de vídeo no WhatsApp ou como exportar no CapCut. Ela não guarda o que você digita, senhas nem conversas, e nunca olha banco, galeria ou senhas. Fica só neste celular.")
+        if (learned.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            learned.take(30).forEach { a ->
+                var expanded by remember(a.pkg) { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 6.dp)) {
+                    Text(a.label, color = C.text, fontSize = 15.sp)
+                    Text("${a.taps} toques · ${a.traces} caminhos · ${a.recipes} tarefas feitas" + if (a.notes.isNotBlank()) " · manual pronto" else "", color = C.muted, fontSize = 12.sp)
+                    if (expanded) {
+                        Spacer(Modifier.height(4.dp))
+                        Note(a.notes.ifBlank { "Ainda juntando exemplos. O manual deste app se organiza sozinho com o uso (ou toque em Organizar agora)." })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { scope.launch { com.lume.launcher.agent.Learner.digest(ctx, a.pkg); tick++ } }) { Text("Organizar agora") }
+                            OutlinedButton(onClick = { com.lume.launcher.agent.Learner.forget(ctx, a.pkg); tick++ }) { Text("Esquecer") }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = { com.lume.launcher.agent.Learner.forget(ctx, null); tick++ }) { Text("Apagar todo o aprendizado") }
+        } else {
+            Spacer(Modifier.height(6.dp))
+            Note(if (control) "Ainda não aprendeu nada: use seus apps normalmente que ela vai aprendendo." else "Ligue “Controlar apps” para ela poder aprender.")
+        }
+    }
+
+    Card("Onde a Lume pode olhar e mexer") {
+        Note("Bancos, pagamentos, carteiras, investimentos, galeria de fotos e senhas ficam SEMPRE de fora (cadeado). Desligue qualquer outro app que você também queira esconder dela.")
+    }
+    val sorted = remember(vm.apps, blocked) {
+        vm.apps.distinctBy { it.pkg }.map { it to com.lume.launcher.agent.Privacy.reason(ctx, it.pkg) }
+            .sortedWith(compareBy({ it.second == null }, { it.first.label.lowercase() }))
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(20.dp)).background(C.card)) {
-        sorted.forEach { app ->
-            val on = app.pkg in allowed
+        sorted.forEach { (app, why) ->
+            val locked = why != null && why != "bloqueado por você"
+            val on = why == null
             Row(
-                Modifier.fillMaxWidth().clickable {
-                    allowed = if (on) allowed - app.pkg else allowed + app.pkg; prefs.allowedApps = allowed
+                Modifier.fillMaxWidth().clickable(enabled = !locked) {
+                    blocked = if (on) blocked + app.pkg else blocked - app.pkg; prefs.blockedApps = blocked
                 }.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 androidx.compose.foundation.Image(app.icon, null, Modifier.size(36.dp))
-                Text(app.label, color = C.text, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 12.dp))
-                androidx.compose.material3.Switch(checked = on, onCheckedChange = {
-                    allowed = if (it) allowed + app.pkg else allowed - app.pkg; prefs.allowedApps = allowed
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(app.label, color = C.text, fontSize = 15.sp)
+                    if (locked) Text("🔒 Nunca (${why})", color = C.muted, fontSize = 12.sp)
+                }
+                if (!locked) androidx.compose.material3.Switch(checked = on, onCheckedChange = {
+                    blocked = if (it) blocked - app.pkg else blocked + app.pkg; prefs.blockedApps = blocked
                 })
             }
         }

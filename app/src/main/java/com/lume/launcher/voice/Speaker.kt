@@ -72,7 +72,7 @@ class Speaker(private val ctx: Context, private val scope: CoroutineScope) {
         if (text.isEmpty()) { done?.invoke(); return }
         onDone = done
         speaking = true
-        val key = BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }
+        val key = com.lume.launcher.ai.Endpoints.also { it.init(ctx) }.keyOr(prefs.geminiKey)
         if (prefs.voiceEngine == "natural" && key.isNotBlank() && !naturalFailed) {
             preparing = true
             job = scope.launch {

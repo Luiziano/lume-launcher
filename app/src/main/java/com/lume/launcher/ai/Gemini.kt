@@ -93,7 +93,7 @@ object Gemini {
             )
         }
 
-        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse")
+        val conn = URL("${Endpoints.gemini(apiKey)}/v1beta/models/$model:streamGenerateContent?alt=sse")
             .openConnection() as HttpURLConnection
         current = conn
         if (stopReason != null) throw GeminiException(stopReason!!)
@@ -103,7 +103,7 @@ object Gemini {
             conn.readTimeout = 45_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", apiKey)
+            Endpoints.auth(conn, apiKey, bearer = false)
             androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
             androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -146,6 +146,31 @@ object Gemini {
         }
     }
 
+    // ---------------------------------------------------------------- Ver uma imagem (a tela)
+
+    /** Pergunta sobre uma imagem JPEG (sem streaming). */
+    suspend fun vision(apiKey: String, model: String, prompt: String, jpeg: ByteArray): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
+            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg")
+                .put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP))))
+            .put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal")))
+        val conn = URL("${Endpoints.gemini(apiKey)}/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"; conn.connectTimeout = 15_000; conn.readTimeout = 45_000; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            Endpoints.auth(conn, apiKey, bearer = false)
+            androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
+            androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw GeminiException(runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrDefault("Erro HTTP $code"), code)
+            val parts = JSONObject(text).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            (0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }.trim()
+        } finally { conn.disconnect() }
+    }
+
     // ---------------------------------------------------------------- Voz natural (TTS)
 
     /** Modelos de voz do Gemini, do mais novo para o mais antigo (se um falhar, tenta o próximo). */
@@ -175,14 +200,14 @@ object Gemini {
                     JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice))))
             })
         }
-        val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        val conn = URL("${Endpoints.gemini(apiKey)}/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000
             conn.readTimeout = 30_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", apiKey)
+            Endpoints.auth(conn, apiKey, bearer = false)
             androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
             androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }

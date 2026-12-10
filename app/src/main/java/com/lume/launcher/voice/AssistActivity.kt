@@ -169,7 +169,7 @@ class AssistActivity : ComponentActivity() {
         val rest = VoiceCommands.writeRest(text) ?: return false
         val svc = com.lume.launcher.agent.LumeControlService.instance ?: return false
         val pkg = svc.appBelow() ?: return false
-        if (pkg !in prefs.allowedApps || svc.inputBelow() == null) return false
+        if (com.lume.launcher.agent.Privacy.isBlocked(this, pkg) || svc.inputBelow() == null) return false
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault("app")
         val target = svc.chatNameBelow()?.let { "$label · $it" } ?: label
         // O painel de ditar fica por cima da conversa (pelo "Controlar apps"); esta janela sai da frente.
@@ -185,7 +185,7 @@ class AssistActivity : ComponentActivity() {
     /** "Envie" sozinho, com uma mensagem já escrita na conversa aberta. */
     private fun sendBelowNow(): Boolean {
         val svc = com.lume.launcher.agent.LumeControlService.instance ?: return false
-        if (svc.appBelow()?.let { it in prefs.allowedApps } != true) return false
+        if (svc.appBelow()?.let { !com.lume.launcher.agent.Privacy.isBlocked(this, it) } != true) return false
         if (!svc.sendBelow()) return false
         dictation.stop(); hint = "✓ Enviada"
         main.postDelayed({ if (!isFinishing) finish() }, 900)

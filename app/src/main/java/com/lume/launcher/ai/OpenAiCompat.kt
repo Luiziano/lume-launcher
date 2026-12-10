@@ -58,9 +58,9 @@ object OpenAiCompat {
             conn.readTimeout = 40_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("Authorization", "Bearer $apiKey")
+            Endpoints.auth(conn, apiKey, bearer = true)
             conn.setRequestProperty("X-Title", "Lume")
-            if (baseUrl.contains("googleapis.com")) { // chave do Google restrita ao app
+            if (baseUrl.contains("googleapis.com") || baseUrl.contains("/p/gemini")) { // chave do Google restrita ao app
                 Gemini.androidPackage?.let { conn.setRequestProperty("X-Android-Package", it) }
                 Gemini.androidCertSha1?.let { conn.setRequestProperty("X-Android-Cert", it) }
             }

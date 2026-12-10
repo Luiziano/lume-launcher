@@ -1,0 +1,17 @@
+name = "lume-proxy"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Limites de uso (grátis): por celular e por internet, a cada 60 segundos.
+[[ratelimits]]
+name = "PER_DEVICE"
+namespace_id = "1001"
+simple = { limit = 40, period = 60 }
+
+[[ratelimits]]
+name = "PER_IP"
+namespace_id = "1002"
+simple = { limit = 120, period = 60 }
+
+# As chaves NÃO ficam aqui: são Secrets do Worker, enviados pelo GitHub Actions (proxy.yml).

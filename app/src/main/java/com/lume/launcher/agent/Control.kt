@@ -29,7 +29,8 @@ import java.text.Normalizer
 /**
  * "Mãos" da Lume: com a Acessibilidade ligada, ela entra no WhatsApp, procura a pessoa
  * na lista do próprio WhatsApp, abre a conversa, escreve e (com a sua confirmação) envia.
- * Só age quando você pede, e só nos apps da lista [ALLOWED].
+ * Só age quando você pede. Nunca olha nem mexe em banco, galeria ou senhas ([Privacy]).
+ * Também observa onde você toca para aprender ([Learner]).
  */
 class LumeControlService : AccessibilityService() {
 
@@ -38,7 +39,7 @@ class LumeControlService : AccessibilityService() {
     private var card: View? = null
 
     override fun onServiceConnected() { instance = this }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) { event?.let { runCatching { Learner.onEvent(this, it) } } }
     override fun onInterrupt() {}
     override fun onDestroy() { instance = null; stopWriting(); hideCard(); scope.cancel(); super.onDestroy() }
     override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
@@ -145,86 +146,226 @@ class LumeControlService : AccessibilityService() {
     private fun textButton(r: AccessibilityNodeInfo, words: List<String>) =
         all(r).firstOrNull { n -> n.isVisibleToUser && n.isClickable && n.text?.let { t -> norm(t.toString()) in words } == true }
 
-    // ---------------- Fazer qualquer coisa num app liberado (a IA olha a tela e decide o próximo toque) ----------------
+    // ---------------- Fazer qualquer coisa em qualquer app (menos banco, galeria e senhas) ----------------
 
-    fun agent(pkg: String, label: String, task: String) {
+    /** [pkg] nulo = começa no app que já está aberto na frente. */
+    fun agent(pkg: String?, label: String?, task: String) {
         job?.cancel()
         job = scope.launch {
+            Learner.paused = true
             try { runAgent(pkg, label, task) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado no $label"}", done = true) }
+            catch (e: Exception) { showCard("⚠️ ${e.message ?: "Algo deu errado"}", done = true) }
+            finally { Learner.paused = false }
         }
     }
 
-    private suspend fun runAgent(pkg: String, label: String, task: String) {
-        val prefs = com.lume.launcher.data.Prefs(this)
-        if (!com.lume.launcher.ai.Brain.anyReady(this)) error("A IA não está ativada")
-        showCard("Abrindo o $label…")
-        val launch = packageManager.getLaunchIntentForPackage(pkg) ?: error("O $label não abre")
-        startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        waitFor(10_000) { root(pkg) } ?: error("O $label não abriu")
-        val history = mutableListOf<String>()
-        repeat(20) { step ->
-            delay(1_300)
-            val r = root(pkg) ?: rootInActiveWindow ?: error("Perdi a tela do $label")
-            if (r.packageName != pkg && r.packageName != packageName) error("Saí do $label (${r.packageName}); parei por segurança")
-            val (screen, nodes) = describe(r)
-            val prompt = """
-                Você controla o app "$label" no celular do usuário, tocando na tela por ele.
-                TAREFA: $task
-                Já feito: ${if (history.isEmpty()) "nada ainda" else history.joinToString(" → ")}
-                TELA ATUAL (elementos numerados):
-                $screen
+    private fun appName(pkg: String) =
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
-                Responda SÓ um JSON, uma ação por vez:
+    /** A tela do app que está na frente (sem contar a Lume, o teclado e a barra de cima). */
+    fun frontRoot(): AccessibilityNodeInfo? {
+        rootInActiveWindow?.takeIf { val p = it.packageName?.toString(); p != packageName && !Privacy.isChrome(p) }?.let { return it }
+        return windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .firstOrNull { val p = it.packageName?.toString(); p != packageName && !Privacy.isChrome(p) }
+    }
+
+    /**
+     * O que está escrito na tela do app aberto (para a Lume "ler a tela" quando você pergunta).
+     * Nunca lê banco, galeria, senhas nem campos de senha.
+     */
+    fun screenText(max: Int = 2500): Pair<String, String>? {
+        val r = frontRoot() ?: return null
+        val pkg = r.packageName?.toString() ?: return null
+        if (Privacy.isBlocked(this, pkg)) return null
+        val lines = all(r).filter { it.isVisibleToUser && !it.isPassword }
+            .mapNotNull { n -> (n.text ?: n.contentDescription)?.toString()?.replace('\n', ' ')?.trim()?.takeIf { it.isNotBlank() } }
+            .distinct()
+        return appName(pkg) to lines.joinToString("\n").take(max)
+    }
+
+    private suspend fun runAgent(startPkg: String?, startLabel: String?, task: String) {
+        if (!com.lume.launcher.ai.Brain.anyReady(this)) error("A IA não está ativada")
+        val prefs = com.lume.launcher.data.Prefs(this)
+        val apps = com.lume.launcher.data.Apps.load(this).filter { !Privacy.isBlocked(this, it.pkg) }
+        if (startPkg != null) {
+            Privacy.reason(this, startPkg)?.let { error("Não mexo em ${startLabel ?: appName(startPkg)} ($it). Isso fica só com você.") }
+            showCard("Abrindo o ${startLabel ?: appName(startPkg)}…")
+            val launch = packageManager.getLaunchIntentForPackage(startPkg) ?: error("O ${startLabel ?: "app"} não abre")
+            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            waitFor(10_000) { frontRoot()?.takeIf { it.packageName == startPkg } } ?: error("O ${startLabel ?: "app"} não abriu")
+        } else showCard("Olhando a tela…")
+        val appList = apps.map { it.label }.distinct().sorted().joinToString(", ").take(1500)
+        val history = mutableListOf<String>()
+        var mainPkg = startPkg
+        var wantImage = false
+        var lastScreen = ""
+        var same = 0
+        for (step in 0 until 40) {
+            delay(if (step == 0) 900 else 1_300)
+            val r = frontRoot() ?: error("Não consegui ver a tela")
+            val pkg = r.packageName?.toString().orEmpty()
+            Privacy.reason(this, pkg)?.let { error("Parei: o app na frente é de $it, e lá eu não olho nem mexo.") }
+            if (mainPkg == null) mainPkg = pkg
+            val label = appName(pkg)
+            val (screen, nodes) = describe(r)
+            same = if (screen == lastScreen) same + 1 else 0
+            lastScreen = screen
+            val know = Learner.knowledge(this, pkg, task)
+            val prompt = """
+                Você controla o celular Android do usuário, tocando na tela por ele.
+                TAREFA: $task
+                App na frente agora: $label
+                Já feito: ${if (history.isEmpty()) "nada ainda" else history.takeLast(12).joinToString(" → ")}
+                ${if (know.isNotBlank()) "O QUE VOCÊ JÁ APRENDEU NESTE APP (vendo o usuário usar):\n$know" else ""}
+                ${if (same >= 2) "ATENÇÃO: a tela não mudou nas últimas ações. Tente outro caminho (outro botão, rolar, voltar ou ver_imagem)." else ""}
+                TELA ATUAL (elementos numerados, com posição x,y na tela):
+                ${screen.ifBlank { "(a lista veio vazia: use ver_imagem)" }}
+
+                Responda SÓ um JSON com UMA ação:
                 {"acao":"tocar","i":3,"diz":"Abrindo a busca"}
-                {"acao":"digitar","i":5,"texto":"...","diz":"Digitando a música"}
+                {"acao":"tocar_xy","x":540,"y":1200,"diz":"…"}   (só se o que precisa não está na lista)
+                {"acao":"segurar","i":3,"diz":"…"}
+                {"acao":"digitar","i":5,"texto":"…","diz":"…"}   (textos longos — e-mail, currículo, legenda — escreva completos e bem feitos)
                 {"acao":"enter","diz":"Pesquisando"}
                 {"acao":"rolar","direcao":"baixo","diz":"Procurando mais"}   (ou "cima")
                 {"acao":"voltar","diz":"Voltando"}
-                {"acao":"confirmar","i":7,"pergunta":"Enviar a mensagem para Ana?"}   (OBRIGATÓRIO antes de enviar, ligar, publicar, apagar, aceitar ou seguir alguém)
-                {"acao":"pronto","resumo":"Tocando Louvor da manhã"}
-                {"acao":"falhar","motivo":"..."}
-                Regras: nunca digite senhas, códigos, dados de cartão ou banco; nunca compre nem pague nada (use "falhar").
-                Não invente elementos: use só os números da lista. Se já cumpriu a tarefa, responda "pronto".
+                {"acao":"abrir_app","nome":"Gmail","diz":"Abrindo o Gmail"}
+                {"acao":"ver_imagem","diz":"Olhando a tela"}   (quando a lista não mostra o que precisa, ex.: editores como Canva e CapCut)
+                {"acao":"esperar","diz":"Carregando"}
+                {"acao":"confirmar","i":7,"pergunta":"Enviar o e-mail para Ana?"}   (OBRIGATÓRIO antes de enviar, ligar, publicar, postar, apagar, comprar, assinar, desinstalar, trocar senha ou aceitar termos)
+                {"acao":"pronto","resumo":"…"}
+                {"acao":"falhar","motivo":"…"}
+                Apps instalados que você pode abrir: $appList
+                Regras: nunca digite senhas, códigos de verificação, dados de cartão ou de banco; nunca pague nem compre nada;
+                nunca abra apps de banco, galeria de fotos ou senhas. Não invente elementos: use os números da lista.
+                Quando a tarefa estiver cumprida, responda "pronto".
             """.trimIndent()
-            val raw = com.lume.launcher.ai.Brain.chat(this@LumeControlService, "Você é o agente de toque da Lume. Responda apenas JSON.",
-                listOf(com.lume.launcher.data.ChatMessage(-1, "user", prompt, System.currentTimeMillis())))
+            val poor = nodes.count { it.isClickable || it.isEditable } < 3
+            val raw = (if ((wantImage || poor) && android.os.Build.VERSION.SDK_INT >= 30) askWithImage(prompt) else null)
+                ?: com.lume.launcher.ai.Brain.chat(this@LumeControlService, "Você é o agente de toque da Lume. Responda apenas JSON.",
+                    listOf(com.lume.launcher.data.ChatMessage(-1, "user", prompt, System.currentTimeMillis())))
+            wantImage = false
             val j = org.json.JSONObject(Regex("""\{.*\}""", RegexOption.DOT_MATCHES_ALL).find(raw)?.value ?: error("A IA não entendeu a tela"))
             val node = j.optInt("i", -1).let { nodes.getOrNull(it) }
             val say = j.optString("diz")
+            val n = step + 1
             when (j.optString("acao")) {
-                "tocar" -> { showCard("${step + 1}. ${say.ifBlank { "Tocando" }}…"); click(node ?: error("A IA escolheu algo que não está na tela")) }
+                "tocar" -> { showCard("$n. ${say.ifBlank { "Tocando" }}…"); click(node ?: error("A IA escolheu algo que não está na tela")) }
+                "tocar_xy" -> { showCard("$n. ${say.ifBlank { "Tocando" }}…"); tap(j.optDouble("x").toFloat(), j.optDouble("y").toFloat(), 60) }
+                "segurar" -> {
+                    showCard("$n. ${say.ifBlank { "Segurando" }}…")
+                    val t = node ?: error("A IA escolheu algo que não está na tela")
+                    if (!(clickableParent(t) ?: t).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                        val b = Rect().also { t.getBoundsInScreen(it) }; tap(b.exactCenterX(), b.exactCenterY(), 700)
+                    }
+                }
                 "digitar" -> {
-                    val n = node ?: editables(r).firstOrNull() ?: error("Não achei onde digitar")
-                    showCard("${step + 1}. ${say.ifBlank { "Digitando" }}…")
-                    n.performAction(AccessibilityNodeInfo.ACTION_CLICK); n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    setText(n, j.optString("texto"))
+                    val e = node?.takeIf { it.isEditable } ?: editables(r).firstOrNull { it.isFocused } ?: editables(r).firstOrNull() ?: error("Não achei onde digitar")
+                    showCard("$n. ${say.ifBlank { "Digitando" }}…")
+                    e.performAction(AccessibilityNodeInfo.ACTION_CLICK); e.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    setText(e, j.optString("texto"))
                 }
                 "enter" -> {
-                    showCard("${step + 1}. ${say.ifBlank { "Confirmando" }}…")
-                    val n = editables(r).firstOrNull { it.isFocused } ?: editables(r).firstOrNull()
-                    if (n == null || android.os.Build.VERSION.SDK_INT < 30 ||
-                        !n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) error("Não consegui confirmar a busca")
+                    showCard("$n. ${say.ifBlank { "Confirmando" }}…")
+                    val e = editables(r).firstOrNull { it.isFocused } ?: editables(r).firstOrNull()
+                    if (e == null || android.os.Build.VERSION.SDK_INT < 30 ||
+                        !e.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) error("Não consegui confirmar")
                 }
                 "rolar" -> {
-                    showCard("${step + 1}. ${say.ifBlank { "Rolando" }}…")
-                    val sc = all(r).firstOrNull { it.isScrollable && it.isVisibleToUser }
-                    sc?.performAction(if (j.optString("direcao") == "cima") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    showCard("$n. ${say.ifBlank { "Rolando" }}…")
+                    val up = j.optString("direcao") == "cima"
+                    val sc = node?.takeIf { it.isScrollable } ?: all(r).filter { it.isScrollable && it.isVisibleToUser }
+                        .maxByOrNull { Rect().also { b -> it.getBoundsInScreen(b) }.let { b -> b.width() * b.height() } }
+                    if (sc?.performAction(if (up) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) != true) {
+                        val m = resources.displayMetrics
+                        swipe(m.widthPixels / 2f, m.heightPixels * (if (up) 0.3f else 0.7f), m.heightPixels * (if (up) 0.7f else 0.3f))
+                    }
                 }
-                "voltar" -> { showCard("${step + 1}. Voltando…"); performGlobalAction(GLOBAL_ACTION_BACK) }
+                "voltar" -> { showCard("$n. Voltando…"); performGlobalAction(GLOBAL_ACTION_BACK) }
+                "abrir_app" -> {
+                    val app = Actions.findApp(apps, j.optString("nome")) ?: error("Não achei o app “${j.optString("nome")}”")
+                    showCard("$n. Abrindo o ${app.label}…")
+                    startActivity((packageManager.getLaunchIntentForPackage(app.pkg) ?: error("O ${app.label} não abre")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    waitFor(8_000) { frontRoot()?.takeIf { it.packageName == app.pkg } }
+                }
+                "ver_imagem" -> {
+                    if (android.os.Build.VERSION.SDK_INT < 30) error("Este Android não deixa eu ver a imagem da tela")
+                    showCard("$n. ${say.ifBlank { "Olhando a tela" }}…"); wantImage = true; continue
+                }
+                "esperar" -> { showCard("$n. ${say.ifBlank { "Esperando" }}…"); delay(2_000) }
                 "confirmar" -> {
                     val target = node ?: error("A IA escolheu algo que não está na tela")
                     if (prefs.autoSend || ask(j.optString("pergunta").ifBlank { "Posso continuar?" }, "Sim")) click(target)
                     else { hideCard(); return }
                 }
-                "pronto" -> { showCard("✓ ${j.optString("resumo").ifBlank { "Pronto" }}", done = true); return }
+                "pronto" -> {
+                    mainPkg?.let { Learner.recipe(this, it, task, history) }
+                    showCard("✓ ${j.optString("resumo").ifBlank { "Pronto" }}", done = true); return
+                }
                 "falhar" -> error(j.optString("motivo").ifBlank { "Não consegui fazer isso no $label" })
                 else -> error("A IA respondeu algo que não entendi")
             }
-            history += "${j.optString("acao")} ${node?.let { "“" + nodeLabel(it) + "”" } ?: ""} ${j.optString("texto")}".trim()
+            history += "$label: ${j.optString("acao")} ${node?.let { "“" + nodeLabel(it) + "”" } ?: ""} ${j.optString("nome")}".trim() +
+                (j.optString("texto").takeIf { it.isNotBlank() }?.let { " (texto)" } ?: "")
         }
-        showCard("⚠️ Fiz 20 passos e não terminei. Parei por segurança.", done = true)
+        showCard("⚠️ Fiz 40 passos e não terminei. Parei por segurança.", done = true)
+    }
+
+    /** Toque de dedo de verdade numa posição da tela. */
+    private suspend fun tap(x: Float, y: Float, ms: Long) {
+        card?.visibility = View.INVISIBLE
+        val path = android.graphics.Path().apply { moveTo(x, y) }
+        dispatchGesture(android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
+        delay(ms + 250); card?.visibility = View.VISIBLE
+    }
+
+    private suspend fun swipe(x: Float, y1: Float, y2: Float) {
+        card?.visibility = View.INVISIBLE
+        val path = android.graphics.Path().apply { moveTo(x, y1); lineTo(x, y2) }
+        dispatchGesture(android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 350)).build(), null, null)
+        delay(600); card?.visibility = View.VISIBLE
+    }
+
+    /** Foto da tela (sem o cartão da Lume), em JPEG reduzido, e a escala usada. */
+    @android.annotation.TargetApi(30)
+    private suspend fun screenshot(): Pair<ByteArray, Float>? {
+        card?.visibility = View.INVISIBLE
+        delay(150)
+        val bmp = kotlinx.coroutines.suspendCancellableCoroutine<android.graphics.Bitmap?> { cont ->
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(s: ScreenshotResult) {
+                    val hw = android.graphics.Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
+                    val copy = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    s.hardwareBuffer.close()
+                    if (cont.isActive) cont.resumeWith(Result.success(copy))
+                }
+                override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resumeWith(Result.success(null)) }
+            })
+        }
+        card?.visibility = View.VISIBLE
+        bmp ?: return null
+        val scale = (720f / bmp.width).coerceAtMost(1f)
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+        val out = java.io.ByteArrayOutputStream()
+        small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
+        return out.toByteArray() to scale
+    }
+
+    /** Pergunta à IA mostrando a imagem da tela; converte as coordenadas de volta para a tela real. */
+    private suspend fun askWithImage(prompt: String): String? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        val shot = screenshot() ?: return null
+        val (w, h) = resources.displayMetrics.let { (it.widthPixels * shot.second).toInt() to (it.heightPixels * shot.second).toInt() }
+        val text = com.lume.launcher.ai.Brain.vision(this, prompt +
+            "\nA IMAGEM anexada é a tela agora ($w x $h pixels). Para tocar no que só aparece na imagem, use tocar_xy com x,y EM PIXELS DA IMAGEM.",
+            shot.first) ?: return null
+        val j = Regex("""\{.*\}""", RegexOption.DOT_MATCHES_ALL).find(text)?.value?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return text
+        if (j.optString("acao") == "tocar_xy") { j.put("x", j.optDouble("x") / shot.second); j.put("y", j.optDouble("y") / shot.second) }
+        return j.toString()
     }
 
     private fun nodeLabel(n: AccessibilityNodeInfo): String =

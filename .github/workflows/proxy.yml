@@ -1,0 +1,40 @@
+name: Porteiro (Worker)
+
+# Publica o "porteiro" da Lume na Cloudflare com as chaves das IAs guardadas como Secrets do Worker.
+# Roda quando a pasta proxy/ muda, ou à mão (Actions › Porteiro › Run workflow) depois de trocar uma chave.
+on:
+  push:
+    branches: [main]
+    paths: ['proxy/**', '.github/workflows/proxy.yml']
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_WORKERS_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: proxy
+          secrets: |
+            LUME_APP_TOKEN
+            GEMINI_API_KEY
+            GROQ_API_KEY
+            OPENROUTER_API_KEY
+            NVIDIA_API_KEY
+            MISTRAL_API_KEY
+            COHERE_API_KEY
+            CLOUDFLARE_API_TOKEN
+            CLOUDFLARE_ACCOUNT_ID
+        env:
+          LUME_APP_TOKEN: ${{ secrets.LUME_APP_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

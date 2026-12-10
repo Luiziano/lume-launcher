@@ -37,7 +37,7 @@ object Actions {
         {"tipo":"escrever","texto":"Oi, tudo bem?","enviar":false}   (escreve no campo do app que está aberto por baixo, ex.: a conversa do WhatsApp; "enviar":true só se o usuário pediu para enviar)
         {"tipo":"enviar"}   (toca em enviar na conversa aberta)
         {"tipo":"chamada","app":"whatsapp","contato":"Mãe","video":true}   (liga pelo WhatsApp, de vídeo ou voz; "app":"telefone" faz ligação normal pela agenda)
-        {"tipo":"fazer_no_app","app":"Spotify","tarefa":"tocar a playlist Louvor da manhã"}   (a Lume abre um app LIBERADO e faz a tarefa tocando na tela; pede confirmação antes de enviar, ligar ou publicar)
+        {"tipo":"fazer_no_app","app":"Canva","tarefa":"criar um currículo com: …"}   (a Lume abre o app e faz a tarefa tocando na tela, podendo trocar de app no meio; "app" vazio = o app aberto agora; pede confirmação antes de enviar, ligar, publicar ou apagar; nunca em banco, galeria ou senhas)
         {"tipo":"ligar","numero":"11999999999"}
         {"tipo":"rota","destino":"Shopping Ibirapuera"}
         {"tipo":"pesquisar","texto":"receita de bolo de cenoura"}
@@ -118,13 +118,13 @@ object Actions {
             "escrever", "digitar" -> Messaging.writeHere(ctx, a)
             "enviar" -> Messaging.sendHere(ctx)
             "fazer_no_app" -> {
-                val app = findApp(apps.ifEmpty { com.lume.launcher.data.Apps.load(ctx) }, a.optString("app")) ?: error("Não achei o app “${a.optString("app")}”")
-                if (app.pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps)
-                    error("O ${app.label} não está liberado. Libere em Configurações › Apps liberados.")
+                val name = a.optString("app").trim()
+                val app = if (name.isBlank()) null else findApp(apps.ifEmpty { com.lume.launcher.data.Apps.load(ctx) }, name) ?: error("Não achei o app “$name”")
+                app?.let { Privacy.reason(ctx, it.pkg)?.let { why -> error("Não mexo no ${app.label} ($why). Isso fica só com você.") } }
                 val s = LumeControlService.instance ?: run { LumeControlService.openPermissions(ctx); error("Ative “Controlar apps” em Configurações › Permissões (abri a tela para você).") }
                 val task = a.optString("tarefa").ifBlank { error("Qual é a tarefa?") }
-                android.os.Handler(android.os.Looper.getMainLooper()).post { s.agent(app.pkg, app.label, task) }
-                "Abrindo o ${app.label} para: $task — acompanhe na tela"
+                android.os.Handler(android.os.Looper.getMainLooper()).post { s.agent(app?.pkg, app?.label, task) }
+                (if (app != null) "Abrindo o ${app.label} para: " else "Fazendo: ") + "$task — acompanhe na tela"
             }
             "ligar" -> { start(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + a.optString("numero")))); "Abrindo o discador" }
             "rota" -> { start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.optString("destino"))))); "Abrindo o mapa" }

@@ -1,7 +1,6 @@
 package com.lume.launcher.ai
 
 import android.content.Context
-import com.lume.launcher.BuildConfig
 import com.lume.launcher.data.ChatMessage
 import com.lume.launcher.data.Prefs
 import org.json.JSONObject
@@ -87,37 +86,28 @@ object Brain {
 
     fun key(ctx: Context, p: Provider): String {
         val prefs = Prefs(ctx)
+        Endpoints.init(ctx)
         return when (p.keyName) {
-            "gemini" -> BuildConfig.GEMINI_API_KEY.ifBlank { prefs.geminiKey }
-            "groq" -> prefs.groqKey.ifBlank { BuildConfig.GROQ_API_KEY }
-            "openrouter" -> prefs.openrouterKey.ifBlank { BuildConfig.OPENROUTER_API_KEY }
-            "nvidia" -> prefs.aiKey("nvidia").ifBlank { BuildConfig.NVIDIA_API_KEY }
-            "mistral" -> prefs.aiKey("mistral").ifBlank { BuildConfig.MISTRAL_API_KEY }
-            "cohere" -> prefs.aiKey("cohere").ifBlank { BuildConfig.COHERE_API_KEY }
-            "cloudflare" -> prefs.aiKey("cloudflare").ifBlank { BuildConfig.CLOUDFLARE_API_TOKEN }
+            "gemini" -> Endpoints.keyOr(prefs.geminiKey)
+            "groq" -> Endpoints.keyOr(prefs.groqKey)
+            "openrouter" -> Endpoints.keyOr(prefs.openrouterKey)
+            "nvidia", "mistral", "cohere" -> Endpoints.keyOr(prefs.aiKey(p.keyName))
+            // Token próprio da Cloudflare só vale junto com o ID da conta; senão vai pelo porteiro.
+            "cloudflare" -> prefs.aiKey("cloudflare").takeIf { it.isNotBlank() && prefs.aiKey("cloudflare_account").isNotBlank() } ?: Endpoints.keyOr("")
             "custom" -> prefs.customAiKey
             else -> ""
         }
     }
 
-    private fun cloudflareAccount(ctx: Context) = Prefs(ctx).aiKey("cloudflare_account").ifBlank { BuildConfig.CLOUDFLARE_ACCOUNT_ID }
+    private fun cloudflareAccount(ctx: Context) = Prefs(ctx).aiKey("cloudflare_account")
 
-    /** A chave dessa IA já vem dentro do APK (pelos Secrets do GitHub). */
-    fun embedded(p: Provider): Boolean = when (p.keyName) {
-        "gemini" -> BuildConfig.GEMINI_API_KEY.isNotBlank()
-        "groq" -> BuildConfig.GROQ_API_KEY.isNotBlank()
-        "openrouter" -> BuildConfig.OPENROUTER_API_KEY.isNotBlank()
-        "nvidia" -> BuildConfig.NVIDIA_API_KEY.isNotBlank()
-        "mistral" -> BuildConfig.MISTRAL_API_KEY.isNotBlank()
-        "cohere" -> BuildConfig.COHERE_API_KEY.isNotBlank()
-        "cloudflare" -> BuildConfig.CLOUDFLARE_API_TOKEN.isNotBlank() && BuildConfig.CLOUDFLARE_ACCOUNT_ID.isNotBlank()
-        else -> false
-    }
+    /** Essa IA já funciona sem colar chave (pelo porteiro protegido da Lume). */
+    fun embedded(p: Provider): Boolean = p.keyName != "custom" && Endpoints.hasProxy
 
     private fun usable(ctx: Context, p: Provider): Boolean {
         if (key(ctx, p).isBlank() || !isOn(ctx, p)) return false
         if (p.id == "custom") { val pr = Prefs(ctx); if (pr.customAiUrl.isBlank() || pr.customAiModel.isBlank()) return false }
-        if (p.id == "cloudflare" && cloudflareAccount(ctx).isBlank()) return false
+        if (p.id == "cloudflare" && key(ctx, p) != Endpoints.PROXY && cloudflareAccount(ctx).isBlank()) return false
         return true
     }
 
@@ -189,9 +179,10 @@ object Brain {
         return when (p.kind) {
             "gemini" -> Gemini.chat(key, model, system, history, onText)
             else -> {
-                val base = when (p.id) {
-                    "custom" -> Prefs(ctx).customAiUrl
-                    "cloudflare" -> "https://api.cloudflare.com/client/v4/accounts/${cloudflareAccount(ctx)}/ai/v1"
+                val base = when {
+                    p.id == "custom" -> Prefs(ctx).customAiUrl
+                    key == Endpoints.PROXY -> if (p.id == "gemma") Endpoints.gemini(key) + "/v1beta/openai" else Endpoints.route(p.keyName)
+                    p.id == "cloudflare" -> "https://api.cloudflare.com/client/v4/accounts/${cloudflareAccount(ctx)}/ai/v1"
                     else -> p.baseUrl
                 }
                 // Corta o histórico para caber nas cotas menores (Groq grátis: ~8 mil tokens por minuto).
@@ -226,6 +217,21 @@ object Brain {
             else -> 120L to "Fora do ar agora"
         }
         if (secs > 0) sp(ctx).edit().putLong("until_${p.id}", System.currentTimeMillis() + secs * 1000).putString("why_${p.id}", why).apply()
+    }
+
+    /** Pergunta olhando uma imagem (a tela). Usa as IAs do Google que enxergam; null se nenhuma puder agora. */
+    suspend fun vision(ctx: Context, prompt: String, jpeg: ByteArray): String? {
+        val now = System.currentTimeMillis()
+        for (p in order(ctx).filter { it.kind == "gemini" && usable(ctx, it) && sp(ctx).getLong("until_${it.id}", 0) <= now }) {
+            for (model in rotate(p.models, sp(ctx).getString("model_${p.id}", null))) {
+                try { return Gemini.vision(key(ctx, p), model, prompt, jpeg).also { ok(ctx, p, model) } }
+                catch (e: Gemini.GeminiException) {
+                    if (e.code == 404 || e.code == 410) continue
+                    block(ctx, p, e.code, e.message.orEmpty().lowercase(), null); break
+                } catch (_: Exception) { break }
+            }
+        }
+        return null
     }
 
     /** Teste rápido de uma IA (botão "Testar"). */

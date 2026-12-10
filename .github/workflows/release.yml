@@ -27,11 +27,12 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
 
-      - name: Conferir chave da IA
+      - name: Conferir porteiro da IA
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LUME_PROXY_URL: ${{ secrets.LUME_PROXY_URL }}
+          LUME_APP_TOKEN: ${{ secrets.LUME_APP_TOKEN }}
         run: |
-          if [ -z "$GEMINI_API_KEY" ]; then echo "::error::Secret GEMINI_API_KEY não configurado"; exit 1; fi
+          if [ -z "$LUME_PROXY_URL" ] || [ -z "$LUME_APP_TOKEN" ]; then echo "::error::Secrets LUME_PROXY_URL / LUME_APP_TOKEN não configurados"; exit 1; fi
 
       - name: Configuração da nuvem (Firebase)
         env:
@@ -41,14 +42,9 @@ jobs:
 
       - name: Compilar APK
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-          COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Nenhuma chave de IA aqui: só o endereço do porteiro e o segredo do app.
+          LUME_PROXY_URL: ${{ secrets.LUME_PROXY_URL }}
+          LUME_APP_TOKEN: ${{ secrets.LUME_APP_TOKEN }}
           LUME_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           LUME_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           LUME_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}

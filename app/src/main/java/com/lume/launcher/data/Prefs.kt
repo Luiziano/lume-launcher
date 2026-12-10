@@ -101,6 +101,16 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("allowed_apps", null) ?: setOf("com.whatsapp", "com.whatsapp.w4b")
         set(v) = sp.edit().putStringSet("allowed_apps", v).apply()
 
+    /** Apps que o usuário proibiu a Lume de ver ou mexer (além de bancos, galeria e senhas, que são sempre proibidos). */
+    var blockedApps: Set<String>
+        get() = sp.getStringSet("blocked_apps", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("blocked_apps", v).apply()
+
+    /** A Lume aprende com o seu uso (onde você toca em cada app). Fica só no celular. */
+    var learning: Boolean
+        get() = sp.getBoolean("learning", true)
+        set(v) = sp.edit().putBoolean("learning", v).apply()
+
     /** Sensibilidade do "Lume": 0 = baixa (quase nunca ativa sozinha), 1 = normal, 2 = alta (acorda mais fácil). */
     var hotwordSensitivity: Int
         get() = sp.getInt("hotword_sensitivity", 1)

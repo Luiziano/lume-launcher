@@ -67,7 +67,7 @@ object Messaging {
     /** WhatsApp instalado, liberado e com "Controlar apps" ligado. */
     private fun whatsappControl(ctx: Context): Pair<String, LumeControlService> {
         val pkg = LumeControlService.WHATSAPP.firstOrNull { installed(ctx, it) } ?: error("O WhatsApp não está instalado")
-        if (pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps) error("O WhatsApp não está liberado. Libere em Configurações › Apps liberados.")
+        if (Privacy.isBlocked(ctx, pkg)) error("Você bloqueou o WhatsApp para a Lume. Libere em Configurações › Privacidade.")
         val service = LumeControlService.instance ?: run {
             LumeControlService.openPermissions(ctx)
             error("Para eu mexer no WhatsApp, ative “Controlar apps” em Configurações › Permissões (abri a tela para você). Não fiz nada ainda.")
@@ -89,7 +89,7 @@ object Messaging {
         val s = LumeControlService.instance ?: run { LumeControlService.openPermissions(ctx); error("Ative “Controlar apps” em Configurações › Permissões.") }
         val text = a.optString("texto").trim().ifBlank { error("O que eu escrevo?") }
         val pkg = s.appBelow() ?: error("Não tem nenhum app aberto por baixo para eu escrever")
-        if (pkg !in com.lume.launcher.data.Prefs(ctx).allowedApps) error("Esse app não está liberado. Libere em Configurações › Apps liberados.")
+        Privacy.reason(ctx, pkg)?.let { error("Não escrevo nesse app ($it).") }
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         main.post { s.writeBelow(text) }
         if (a.optBoolean("enviar", false)) { main.postDelayed({ s.sendBelow() }, 500); return "Escrevi e enviei: “$text”" }
